@@ -1,0 +1,173 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearchPostgres"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+enum Role {
+  owner
+  partner
+}
+
+enum Visibility {
+  private
+  shared_home
+}
+
+enum Kind {
+  todo
+  followup
+  idea
+  note
+}
+
+enum Area {
+  work
+  home
+}
+
+enum Status {
+  inbox
+  today
+  done
+  dropped
+}
+
+enum Source {
+  phone
+  voice
+  share
+  watch
+  claude
+  gemini
+}
+
+enum SortState {
+  pending
+  sorted
+  failed
+}
+
+model User {
+  id                String   @id @default(cuid())
+  email             String   @unique
+  name              String
+  role              Role
+  todayDraftEnabled Boolean  @default(true)
+  todayDraftSize    Int      @default(5)
+  remindersEnabled  Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  captures Capture[]
+  owned    Item[]             @relation("owner")
+  assigned Item[]             @relation("assignee")
+  finished Item[]             @relation("doneBy")
+  projects Project[]
+  pushSubs PushSubscription[]
+  drafts   DraftRun[]
+}
+
+/// The raw input. Never edited after it is saved.
+model Capture {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  /// Generated on the device; makes retries and the offline queue idempotent.
+  clientId   String    @unique
+  rawText    String
+  source     Source
+  context    Json?
+  /// "For Matt" / "For Naomi" toggle at capture time.
+  forUserId  String?
+  shared     Boolean   @default(false)
+  sortState  SortState @default(pending)
+  sortError  String?
+  sortTries  Int       @default(0)
+  capturedAt DateTime  @default(now())
+  items      Item[]
+
+  @@index([sortState])
+}
+
+model Item {
+  id             String     @id @default(cuid())
+  ownerId        String
+  owner          User       @relation("owner", fields: [ownerId], references: [id])
+  assigneeId     String?
+  assignee       User?      @relation("assignee", fields: [assigneeId], references: [id])
+  visibility     Visibility @default(private)
+  title          String
+  body           String?
+  kind           Kind       @default(todo)
+  area           Area?
+  projectId      String?
+  project        Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  person         String?
+  status         Status     @default(inbox)
+  /// Vancouver calendar day this item is on Today for.
+  todayDate      DateTime?  @db.Date
+  focusOrder     Int?
+  todayReason    String?
+  /// A day with no time (stored as the start of that Vancouver day, UTC).
+  dueAt          DateTime?
+  /// An exact time (UTC).
+  remindAt       DateTime?
+  reminderJobId  String?
+  reminderSentAt DateTime?
+  sortConfidence Float?
+  needsCheck     Boolean    @default(true)
+  captureId      String
+  capture        Capture    @relation(fields: [captureId], references: [id])
+  lastSurfacedAt DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  doneAt         DateTime?
+  doneById       String?
+  doneBy         User?      @relation("doneBy", fields: [doneById], references: [id])
+
+  @@index([ownerId, status])
+  @@index([assigneeId, status])
+  @@index([visibility, status])
+  @@index([remindAt])
+}
+
+model Project {
+  id         String  @id @default(cuid())
+  ownerId    String
+  owner      User    @relation(fields: [ownerId], references: [id])
+  name       String
+  area       Area
+  githubRepo String?
+  items      Item[]
+
+  @@unique([ownerId, name])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  device    String?
+  createdAt DateTime @default(now())
+}
+
+/// One per user per Vancouver day; makes the daily job safe to re-run.
+model DraftRun {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  date       DateTime  @db.Date
+  status     String
+  notifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([userId, date])
+}

@@ -1,0 +1,67 @@
+"use client";
+import { useRef, useState } from "react";
+import { KIND_LABEL, whenLabel } from "./format";
+import type { UIItem } from "./types";
+
+/** A list row. Tap opens the sheet; swipe right marks done; swipe left opens the sheet. */
+export function ItemRow({
+  item,
+  meId,
+  onOpen,
+  onDone,
+  showKind = false,
+  right,
+}: {
+  item: UIItem;
+  meId: string;
+  onOpen: (i: UIItem) => void;
+  onDone?: (i: UIItem) => void;
+  showKind?: boolean;
+  right?: React.ReactNode;
+}) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const [dx, setDx] = useState(0);
+  const when = whenLabel(item.dueAt, item.remindAt);
+  const fromOther = item.owner && item.owner.id !== meId ? item.owner.name : null;
+  const done = item.status === "done";
+
+  return (
+    <div
+      className="row"
+      style={{ transform: dx ? `translateX(${dx}px)` : undefined }}
+      onTouchStart={(e) => (start.current = { x: e.touches[0].clientX, y: e.touches[0].clientY })}
+      onTouchMove={(e) => {
+        if (!start.current) return;
+        const mx = e.touches[0].clientX - start.current.x;
+        const my = e.touches[0].clientY - start.current.y;
+        if (Math.abs(mx) > Math.abs(my)) setDx(Math.max(-100, Math.min(100, mx)));
+      }}
+      onTouchEnd={() => {
+        if (dx > 80 && onDone) onDone(item);
+        else if (dx < -80) onOpen(item);
+        setDx(0);
+        start.current = null;
+      }}
+    >
+      {onDone && (
+        <button className={`check ${done ? "on" : ""}`} aria-label={done ? "Done" : "Mark done"} onClick={() => onDone(item)} />
+      )}
+      <div className="grow" onClick={() => onOpen(item)} role="button" tabIndex={0}>
+        <div className="t">{item.title}</div>
+        <div className="meta">
+          {showKind && <span>{KIND_LABEL[item.kind]}</span>}
+          {item.person && <span>{item.person}</span>}
+          {when && <span>{when}</span>}
+          {item.area && <span className="tag">{item.area}</span>}
+          {item.project && <span className="tag">{item.project.name}</span>}
+          {fromOther && <span className="tag">from {fromOther}</span>}
+          {item.assignee && item.assignee.id !== meId && <span className="tag">for {item.assignee.name}</span>}
+          {item.visibility === "shared_home" && item.owner && <span>added by {item.owner.id === meId ? "you" : item.owner.name}</span>}
+          {done && item.doneBy && <span>done by {item.doneBy.id === meId ? "you" : item.doneBy.name}</span>}
+        </div>
+      </div>
+      {item.needsCheck && <span className="dot" title="Worth a quick check" aria-label="Worth a quick check" />}
+      {right}
+    </div>
+  );
+}

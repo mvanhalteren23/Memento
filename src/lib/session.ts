@@ -1,0 +1,48 @@
+import { redirect } from "next/navigation";
+import { auth } from "@/auth";
+import { prisma } from "./db";
+import { isAllowed } from "./env";
+import { HttpError } from "./http";
+
+/** The signed-in user, re-checked against the allowlist on every request (so removal is immediate). */
+export async function currentUser() {
+  const session = await auth();
+  const id = (session?.user as { id?: string } | undefined)?.id;
+  if (!id) return null;
+  const user = await prisma.user.findUnique({ where: { id } });
+  if (!user || !isAllowed(user.email)) return null;
+  return user;
+}
+
+export async function requireUser() {
+  const user = await currentUser();
+  if (!user) redirect("/signin");
+  return user;
+}
+
+export { HttpError };
+
+export async function apiUser() {
+  const user = await currentUser();
+  if (!user) throw new HttpError(401, "Not signed in");
+  return user;
+}
+
+/** Wrap a route handler: turns HttpError into a JSON response. */
+export function route<A extends unknown[]>(fn: (...args: A) => Promise<Response>) {
+  return async (...args: A): Promise<Response> => {
+    try {
+      return await fn(...args);
+    } catch (e) {
+      if (e instanceof HttpError) return Response.json({ error: e.message }, { status: e.status });
+      console.error(e);
+      return Response.json({ error: "Something went wrong" }, { status: 500 });
+    }
+  };
+}
+
+/** Everyone else on the allowlist (for the "For Naomi" / "For Matt" toggle). */
+export async function otherUsers(userId: string) {
+  const users = await prisma.user.findMany({ where: { id: { not: userId } }, orderBy: { createdAt: "asc" } });
+  return users.filter((u) => isAllowed(u.email));
+}
