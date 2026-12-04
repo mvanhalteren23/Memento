@@ -85,6 +85,16 @@ From the Upstash console (QStash tab), copy:
 
 Without these, captures still save, but timed reminders and the 07:00 push won't be sent.
 
+### 6. Gmail and Calendar (optional, owner only)
+A small Google Apps Script runs inside your own Google account every 10 minutes. It:
+- sends new **Primary**-tab email to Memento, which suggests tasks for you to approve
+- sends the next 14 days of your calendar, shown on Today and used to size the morning list
+- copies Memento's timed reminders onto a separate calendar called **Memento**
+
+Set `GOOGLE_SCRIPT_TOKEN` in Vercel, then follow [`apps-script/README.md`](apps-script/README.md).
+
+Email-based tasks never go straight into the Inbox. They wait under **Inbox → Suggested** until you Accept, Edit or Dismiss them. A dismissed suggestion never comes back.
+
 ---
 
 ## Environment variables
@@ -104,6 +114,7 @@ Without these, captures still save, but timed reminders and the 07:00 push won't
 | `QSTASH_URL` | yes | QStash region endpoint (US East for Matt) |
 | `QSTASH_TOKEN` | yes | Publishes reminder messages |
 | `QSTASH_CURRENT_SIGNING_KEY` / `QSTASH_NEXT_SIGNING_KEY` | yes | Verify QStash webhooks |
+| `GOOGLE_SCRIPT_TOKEN` | for Gmail/Calendar | Bearer token for the Apps Script (`openssl rand -base64 32`); maps to the owner only |
 | `CRON_SECRET` | yes | Protects `/api/cron/daily` (`openssl rand -hex 32`) |
 | `APP_URL` | no | Public URL for QStash callbacks; defaults to the Vercel production domain |
 
@@ -146,6 +157,8 @@ CI (`.github/workflows/ci.yml`) starts Postgres, applies migrations, then runs t
 - `src/lib/visibility.ts`: who can see what.
 - `src/lib/reminders.ts`, `src/lib/qstash.ts`, `src/lib/push.ts`: reminders and notifications.
 - `public/sw.js`: offline shell, push display, and the Done / Snooze 1h notification actions.
+- `src/lib/suggest/`: email extraction (email text is treated as untrusted), calendar busy-time and meeting prep, the calendar outbox, ingest, and accept/dismiss.
+- `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) and its setup guide.
 
 ## Five-minute trial checklist (Pixel)
 

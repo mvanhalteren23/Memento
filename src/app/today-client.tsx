@@ -4,12 +4,29 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api, buzz } from "@/components/api";
 import { whenLabel } from "@/components/format";
+import { EventStrip } from "@/components/EventStrip";
 import { ItemRow } from "@/components/ItemRow";
 import { ItemSheet } from "@/components/ItemSheet";
 import { useToast } from "@/components/Toast";
 import type { Person, ProjectRef, UIItem } from "@/components/types";
 
-export function TodayClient({ items, meId, drafted, people, projects }: { items: UIItem[]; meId: string; drafted: boolean; people: Person[]; projects: ProjectRef[] }) {
+type Ev = { id: string; title: string; start: Date | string; end: Date | string; allDay: boolean; location: string | null };
+
+export function TodayClient({
+  items,
+  meId,
+  drafted,
+  events = [],
+  people,
+  projects,
+}: {
+  items: UIItem[];
+  meId: string;
+  drafted: boolean;
+  events?: Ev[];
+  people: Person[];
+  projects: ProjectRef[];
+}) {
   const [list, setList] = useState(items);
   const [open, setOpen] = useState<UIItem | null>(null);
   const [drafting, setDrafting] = useState(false);
@@ -72,6 +89,7 @@ export function TodayClient({ items, meId, drafted, people, projects }: { items:
   return (
     <main>
       <h1>Today</h1>
+      <EventStrip events={events} now={new Date()} />
       {!focus && (
         <div className="empty">
           <p>{drafted ? "All clear. Nice." : "No list yet today."}</p>

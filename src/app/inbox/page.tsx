@@ -1,4 +1,6 @@
 import { ListClient } from "@/components/ListClient";
+import { Suggestions } from "@/components/Suggestions";
+import { pendingSuggestions } from "@/lib/suggest/decide";
 import { listItems } from "@/lib/items";
 import { pageData } from "@/lib/page-data";
 import { requireUser } from "@/lib/session";
@@ -8,13 +10,16 @@ export const dynamic = "force-dynamic";
 export default async function InboxPage() {
   const user = await requireUser();
   // My inbox: my own items and anything assigned to me (shared Home items live on the Home tab).
-  const [items, extras] = await Promise.all([
+  const [items, extras, suggestions] = await Promise.all([
     listItems(user.id, { status: "inbox", OR: [{ visibility: "private" }, { assigneeId: user.id }] }),
     pageData(user.id),
+    user.role === "owner" ? pendingSuggestions(user.id) : Promise.resolve([]),
   ]);
   return (
     <main>
       <h1>Inbox</h1>
+      <Suggestions items={suggestions} />
+      {suggestions.length > 0 && <h2>Inbox</h2>}
       <ListClient items={items} meId={user.id} {...extras} groupByKind empty="Nothing here. Tap + to add something." />
     </main>
   );

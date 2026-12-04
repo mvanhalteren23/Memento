@@ -1,7 +1,8 @@
 import type { User } from "@prisma/client";
 import { aiDraftToday } from "../ai";
 import { prisma } from "../db";
-import { addDays, dateKey, keyToDbDate, DateKey } from "../time";
+import { addDays, at, dateKey, keyToDbDate, DateKey } from "../time";
+import { busyMinutes, draftSizeForBusy } from "../suggest/calendar";
 import { visibleTo } from "../visibility";
 
 /** Items that belong on this user's Today (an item is on at most one person's Today). */
@@ -18,7 +19,11 @@ export async function draftToday(user: User, todayKey: DateKey = dateKey(new Dat
     take: 500,
   });
   const candidates: Candidate[] = rows.map((r) => ({ ...r, ownerName: r.owner.name }));
-  const size = Math.max(1, Math.min(12, user.todayDraftSize));
+  // Heavy meeting day -> a smaller list (only the owner has synced calendar events).
+  const events = await prisma.calendarEvent.findMany({
+    where: { userId: user.id, start: { lt: at(addDays(todayKey, 1), 0) }, end: { gt: at(todayKey, 0) } },
+  });
+  const size = draftSizeForBusy(Math.max(1, Math.min(12, user.todayDraftSize)), busyMinutes(events, todayKey));
   let picks = selectToday(candidates, { userId: user.id, todayKey, size });
 
   if (opts.useAi !== false && process.env.ANTHROPIC_API_KEY) {

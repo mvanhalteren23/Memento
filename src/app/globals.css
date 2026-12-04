@@ -125,3 +125,18 @@ button { cursor: pointer; }
 .empty { text-align: center; padding: 40px 16px; color: var(--muted); }
 .search { display: flex; gap: 8px; }
 .banner { padding: 12px 14px; border-radius: 12px; background: var(--surface-2); font-size: 15px; margin-bottom: 12px; }
+
+/* Calendar strip */
+.events { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin: -4px 0 14px; scrollbar-width: none; }
+.events::-webkit-scrollbar { display: none; }
+.event { flex: none; max-width: 70vw; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.event b { font-weight: 600; margin-right: 6px; }
+.event.past { opacity: 0.5; }
+
+/* Suggestions */
+.sugg { padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+.sugg .from { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.sugg .t { font-weight: 600; font-size: 17px; }
+.sugg .why { font-size: 14px; color: var(--muted); }
+.sugg .chips { margin-top: 6px; }
+.count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 6px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 12px; text-align: center; letter-spacing: 0; }

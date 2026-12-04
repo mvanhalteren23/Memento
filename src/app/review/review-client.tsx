@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, buzz } from "@/components/api";
@@ -6,7 +7,7 @@ import { whenLabel } from "@/components/format";
 import type { UIItem } from "@/components/types";
 
 /** Breakfast review: keep / swap / drop each pick, add from inbox, save. Under a minute. */
-export function ReviewClient({ today, inbox, meId }: { today: UIItem[]; inbox: UIItem[]; meId: string }) {
+export function ReviewClient({ today, inbox, meId, suggestions = 0 }: { today: UIItem[]; inbox: UIItem[]; meId: string; suggestions?: number }) {
   const [list, setList] = useState<UIItem[]>(today);
   const [drawer, setDrawer] = useState<{ replace?: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -34,6 +35,11 @@ export function ReviewClient({ today, inbox, meId }: { today: UIItem[]; inbox: U
   return (
     <main>
       <h1>Your list for today</h1>
+      {suggestions > 0 && (
+        <Link href="/inbox" className="banner" style={{ display: "block", textDecoration: "none" }}>
+          {suggestions} suggestion{suggestions === 1 ? "" : "s"} waiting from email and calendar →
+        </Link>
+      )}
       <div className="list">
         {list.map((i) => (
           <div key={i.id} className="row" style={{ flexWrap: "wrap" }}>
