@@ -45,6 +45,19 @@ enum Source {
   watch
   claude
   gemini
+  email
+  calendar
+}
+
+enum SuggestionSource {
+  email
+  calendar
+}
+
+enum SuggestionStatus {
+  pending
+  accepted
+  dismissed
 }
 
 enum SortState {
@@ -61,6 +74,12 @@ model User {
   todayDraftEnabled Boolean  @default(true)
   todayDraftSize    Int      @default(5)
   remindersEnabled  Boolean  @default(true)
+  /// Google sync (owner only; fed by the Apps Script).
+  emailSyncEnabled    Boolean   @default(true)
+  calendarSyncEnabled Boolean   @default(true)
+  emailSyncedAt       DateTime?
+  calendarSyncedAt    DateTime?
+  outboxSyncedAt      DateTime?
   createdAt         DateTime @default(now())
 
   captures Capture[]
@@ -70,6 +89,10 @@ model User {
   projects Project[]
   pushSubs PushSubscription[]
   drafts   DraftRun[]
+
+  suggestions    Suggestion[]
+  calendarEvents CalendarEvent[]
+  ingestedRefs   IngestedRef[]
 }
 
 /// The raw input. Never edited after it is saved.
@@ -170,4 +193,70 @@ model DraftRun {
   createdAt  DateTime  @default(now())
 
   @@unique([userId, date])
+}
+
+/// A task proposed from email or calendar. Waits for Matt to accept, edit or dismiss.
+/// sourceRef is unique per user+source, so a dismissed suggestion never comes back.
+model Suggestion {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source    SuggestionSource
+  /// Gmail message id or calendar event id, plus "#n" when one email yields several suggestions.
+  sourceRef String
+  threadId  String?
+  title     String
+  body      String?
+  kind      Kind             @default(todo)
+  person    String?
+  dueAt     DateTime?
+  remindAt  DateTime?
+  link      String?
+  sender    String?
+  subject   String?
+  reason    String
+  status    SuggestionStatus @default(pending)
+  itemId    String?
+  createdAt DateTime         @default(now())
+  decidedAt DateTime?
+
+  @@unique([userId, source, sourceRef])
+  @@index([userId, status])
+}
+
+/// Every email / calendar event the AI has already looked at (with or without a suggestion),
+/// so re-sent messages are never processed twice.
+model IngestedRef {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source    SuggestionSource
+  ref       String
+  attempts  Int              @default(0)
+  done      Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@unique([userId, source, ref])
+}
+
+/// Next 14 days of Matt's calendar (not the Memento calendar). Replaced on each sync.
+model CalendarEvent {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventId            String
+  calendarId         String
+  title              String
+  start              DateTime
+  end                DateTime
+  allDay             Boolean  @default(false)
+  location           String?
+  attendeeCount      Int      @default(0)
+  descriptionSnippet String?
+  link               String?
+  syncedAt           DateTime @default(now())
+
+  @@unique([userId, calendarId, eventId])
+  @@index([userId, start])
 }

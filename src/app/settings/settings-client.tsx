@@ -13,8 +13,25 @@ function urlB64ToUint8Array(base64: string) {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
-export function SettingsClient({ user, projects }: { user: S; projects: ProjectRef[] }) {
+type G = { emailSyncEnabled: boolean; calendarSyncEnabled: boolean; emailSyncedAt: string | null; calendarSyncedAt: string | null; outboxSyncedAt: string | null };
+
+const ago = (iso: string | null) => {
+  if (!iso) return "never";
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
+  return `${Math.round(m / 1440)} days ago`;
+};
+
+export function SettingsClient({ user, projects, google }: { user: S; projects: ProjectRef[]; google?: G | null }) {
   const [s, setS] = useState(user);
+  const [g, setG] = useState(google ?? null);
+  async function saveG(p: Partial<G>) {
+    if (!g) return;
+    setG({ ...g, ...p });
+    await api("/api/settings", { method: "PATCH", json: p });
+  }
   const [pushState, setPushState] = useState<"unknown" | "on" | "off" | "unsupported" | "denied">("unknown");
   const [pending, setPending] = useState(0);
   const [projName, setProjName] = useState("");
@@ -99,6 +116,23 @@ export function SettingsClient({ user, projects }: { user: S; projects: ProjectR
           {s.remindersEnabled ? "Timed reminders on" : "Timed reminders off"}
         </button>
       </div>
+
+      {g && (
+        <>
+          <h2>Gmail and Calendar</h2>
+          <div className="chips">
+            <button className={`chip ${g.emailSyncEnabled ? "on" : ""}`} onClick={() => saveG({ emailSyncEnabled: !g.emailSyncEnabled })}>
+              {g.emailSyncEnabled ? "Email suggestions on" : "Email paused"}
+            </button>
+            <button className={`chip ${g.calendarSyncEnabled ? "on" : ""}`} onClick={() => saveG({ calendarSyncEnabled: !g.calendarSyncEnabled })}>
+              {g.calendarSyncEnabled ? "Calendar sync on" : "Calendar paused"}
+            </button>
+          </div>
+          <p className="muted small">
+            Email checked {ago(g.emailSyncedAt)} · calendar read {ago(g.calendarSyncedAt)} · reminders written {ago(g.outboxSyncedAt)}
+          </p>
+        </>
+      )}
 
       <h2>Projects</h2>
       <div className="chips">
