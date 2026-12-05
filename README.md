@@ -93,6 +93,8 @@ A small Google Apps Script runs inside your own Google account every 10 minutes.
 
 Set `GOOGLE_SCRIPT_TOKEN` in Vercel, then follow [`apps-script/README.md`](apps-script/README.md).
 
+When you **reply** in the Gmail thread an open email to-do came from, Memento may show **"Looks done?"** in the Suggested pile, with **Mark done** and **Keep open** buttons. It never closes anything by itself. Holding replies ("I'll get back to you") and "send the invoice" replies with nothing attached don't count.
+
 Email-based tasks never go straight into the Inbox. They wait under **Inbox → Suggested** until you Accept, Edit or Dismiss them. A dismissed suggestion never comes back.
 
 ---
@@ -159,6 +161,10 @@ CI (`.github/workflows/ci.yml`) starts Postgres, applies migrations, then runs t
 - `public/sw.js`: offline shell, push display, and the Done / Snooze 1h notification actions.
 - `src/lib/suggest/`: email extraction (email text is treated as untrusted), calendar busy-time and meeting prep, the calendar outbox, ingest, and accept/dismiss.
 - `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) and its setup guide.
+
+## Roadmap (deferred, not built)
+
+- **Native Android app:** read Messages and WhatsApp notifications from chats you choose (group chats off by default) and send them to the Suggested pile. It can't suggest closing tasks, because outgoing messages aren't visible to it.
 
 ## Five-minute trial checklist (Pixel)
 

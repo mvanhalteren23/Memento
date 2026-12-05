@@ -6,6 +6,9 @@
  *  2. Calendar read: next 14 days from his calendars (not "Memento") -> Memento.
  *  3. Calendar write: Memento's timed items -> events on a calendar named "Memento".
  *     Only that calendar is ever written to.
+ *  4. Sent replies (read-only): when Matt replies in a Gmail thread that one of his open
+ *     email-derived to-dos came from, that reply goes to Memento, which may *suggest*
+ *     closing the to-do. Replies in any other thread are never sent.
  *
  * Script properties (Project Settings -> Script properties):
  *   MEMENTO_URL    e.g. https://memento-xxxx.vercel.app   (no trailing slash)
@@ -22,6 +25,8 @@ var MAX_EMAILS_PER_RUN = 30;
 var BODY_CHARS = 6000;
 var CAL_DAYS = 14;
 var TRIGGER_FN = 'sync';
+var MAX_SENT_PER_RUN = 20;
+var REPLY_CHARS = 4000;
 
 /** Run once by hand after setting the two script properties. Safe to run again. */
 function setup() {
@@ -56,6 +61,7 @@ function sync() {
   if (!lock.tryLock(5000)) return; // previous run still going
   try {
     safe_('email', syncEmail_);
+    safe_('sent replies', syncSent_);
     safe_('calendar read', syncCalendarRead_);
     safe_('calendar write', syncCalendarWrite_);
   } finally {
@@ -211,6 +217,110 @@ function decode_(part) {
   } catch (e) {
     return '';
   }
+}
+
+/* ---------------- Sent replies (read-only) ---------------- */
+
+/**
+ * Only replies in threads Memento is tracking (open email-derived to-dos) are read in
+ * full and sent. Progress is kept in GMAIL_SENT_CURSOR_MS; nothing in Gmail is changed.
+ */
+function syncSent_() {
+  var props = PropertiesService.getScriptProperties();
+  var runStart = Date.now();
+  var cursor = Number(props.getProperty('GMAIL_SENT_CURSOR_MS') || 0);
+  if (!cursor) cursor = runStart - FIRST_RUN_LOOKBACK_MS; // first run: last 24h only
+
+  var open = api_('get', '/api/email/open-threads');
+  var threads = {};
+  (open.threadIds || []).forEach(function (t) { threads[t] = true; });
+  if (open.paused || !(open.threadIds || []).length) {
+    // Nothing tracked: nothing to read. Move on so there's no backlog later.
+    props.setProperty('GMAIL_SENT_CURSOR_MS', String(Math.max(cursor, runStart - 120000)));
+    return { tracked: 0, sent: 0, paused: !!open.paused };
+  }
+
+  var q = 'in:sent after:' + Math.floor(cursor / 1000 - 60);
+  var refs = [];
+  var pageToken = null;
+  do {
+    var list = Gmail.Users.Messages.list('me', { q: q, maxResults: 100, pageToken: pageToken });
+    (list.messages || []).forEach(function (m) { refs.push(m); });
+    pageToken = list.nextPageToken;
+  } while (pageToken && refs.length < 300);
+
+  // Keep only tracked threads BEFORE reading anything else.
+  var msgs = [];
+  refs.forEach(function (ref) {
+    if (!threads[ref.threadId]) return;
+    var m = Gmail.Users.Messages.get('me', ref.id, { format: 'full' });
+    var internal = Number(m.internalDate);
+    if (!(internal > cursor)) return;
+    if ((m.labelIds || []).indexOf('SENT') < 0) return;
+    msgs.push({ raw: m, internal: internal });
+  });
+  msgs.sort(function (a, b) { return a.internal - b.internal; });
+  msgs = msgs.slice(0, MAX_SENT_PER_RUN);
+
+  var sent = 0, created = 0;
+  for (var i = 0; i < msgs.length; i += EMAIL_BATCH) {
+    var batch = msgs.slice(i, i + EMAIL_BATCH);
+    var res = api_('post', '/api/ingest/sent', {
+      messages: batch.map(function (x) {
+        var m = x.raw;
+        return {
+          id: m.id,
+          threadId: m.threadId,
+          to: header_(m, 'To'),
+          subject: header_(m, 'Subject'),
+          date: new Date(x.internal).toISOString(),
+          bodyText: stripQuoted_(bodyText_(m.payload)).slice(0, REPLY_CHARS),
+          attachmentNames: attachmentNames_(m.payload),
+        };
+      }),
+    });
+    created += res.created || 0;
+    var done = {};
+    (res.done || []).forEach(function (id) { done[id] = true; });
+    for (var j = 0; j < batch.length; j++) {
+      if (!done[batch[j].raw.id]) {
+        props.setProperty('GMAIL_SENT_CURSOR_MS', String(cursor));
+        return { tracked: open.threadIds.length, sent: sent, suggestions: created, retryLater: batch.length - j };
+      }
+      cursor = Math.max(cursor, batch[j].internal);
+      sent++;
+    }
+  }
+  // Everything relevant is handled (more than MAX_SENT_PER_RUN waits for the next run).
+  if (msgs.length < MAX_SENT_PER_RUN) cursor = Math.max(cursor, runStart - 120000);
+  props.setProperty('GMAIL_SENT_CURSOR_MS', String(cursor));
+  return { tracked: open.threadIds.length, sent: sent, suggestions: created };
+}
+
+/** His reply only: cut "On ... wrote:", forwarded/original-message blocks and ">" lines. */
+function stripQuoted_(text) {
+  var lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  var out = [];
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i].trim();
+    if (/^-{2,}\s*(original message|forwarded message)\s*-{2,}$/i.test(t)) break;
+    if (/^on\b.{0,200}\bwrote:\s*$/i.test(t)) break;
+    if (/^on\b.{0,200}$/i.test(t) && /wrote:\s*$/i.test(String(lines[i + 1] || '').trim())) break;
+    if (/^_{8,}$/.test(t)) break;
+    if (t.charAt(0) === '>') continue;
+    out.push(lines[i]);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function attachmentNames_(part) {
+  var names = [];
+  (function walk(p) {
+    if (!p) return;
+    if (p.filename) names.push(String(p.filename).slice(0, 200));
+    (p.parts || []).forEach(walk);
+  })(part);
+  return names.slice(0, 20);
 }
 
 /* ---------------- Calendar ---------------- */

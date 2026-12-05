@@ -8,6 +8,8 @@ import { useToast } from "./Toast";
 export type Sugg = {
   id: string;
   source: "email" | "calendar";
+  type?: "new_item" | "close_item";
+  itemTitle?: string | null;
   title: string;
   kind: "todo" | "followup" | "idea" | "note";
   person: string | null;
@@ -32,7 +34,7 @@ export function Suggestions({ items }: { items: Sugg[] }) {
     setEditing(null);
     await api(`/api/suggestions/${s.id}/accept`, { method: "POST", json: edits ?? {} });
     buzz(30);
-    toast("Added to Inbox");
+    toast(s.type === "close_item" ? "Marked done" : "Added to Inbox");
     router.refresh();
   }
   async function dismiss(s: Sugg) {
@@ -46,7 +48,33 @@ export function Suggestions({ items }: { items: Sugg[] }) {
         Suggested<span className="count">{list.length}</span>
       </h2>
       <div className="list">
-        {list.map((s) => (
+        {list.map((s) =>
+          s.type === "close_item" ? (
+            <div key={s.id} className="card sugg close">
+              <div className="from">Looks done?</div>
+              <div className="t">{s.itemTitle ?? s.title}</div>
+              <div className="why">{s.reason}</div>
+              <div className="chips">
+                <button className="chip on" onClick={() => accept(s)}>
+                  Mark done
+                </button>
+                <button
+                  className="chip"
+                  onClick={async () => {
+                    await dismiss(s);
+                    router.refresh();
+                  }}
+                >
+                  Keep open
+                </button>
+                {s.link && (
+                  <a className="chip" style={{ display: "inline-flex", alignItems: "center", textDecoration: "none" }} href={s.link} target="_blank" rel="noopener noreferrer">
+                    Open reply in Gmail
+                  </a>
+                )}
+              </div>
+            </div>
+          ) : (
           <div key={s.id} className="card sugg">
             <div className="from">
               {s.source === "email" ? `${s.sender ?? "Email"}${s.subject ? ` · ${s.subject}` : ""}` : `Calendar · ${s.subject ?? ""}`}
@@ -73,7 +101,8 @@ export function Suggestions({ items }: { items: Sugg[] }) {
               )}
             </div>
           </div>
-        ))}
+          ),
+        )}
       </div>
       {editing && <EditSheet s={editing} onClose={() => setEditing(null)} onAccept={(e) => accept(editing, e)} />}
     </section>

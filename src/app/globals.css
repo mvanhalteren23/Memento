@@ -140,3 +140,6 @@ button { cursor: pointer; }
 .sugg .why { font-size: 14px; color: var(--muted); }
 .sugg .chips { margin-top: 6px; }
 .count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 6px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 12px; text-align: center; letter-spacing: 0; }
+.sugg.close { border-style: dashed; }
+.sugg.close .from { color: var(--accent); font-weight: 600; }
+.tag.hint { background: transparent; border: 1px dashed var(--accent); color: var(--accent); }

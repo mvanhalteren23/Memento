@@ -3,6 +3,7 @@ import { prisma } from "../db";
 import { HttpError } from "../http";
 import { syncReminder } from "../reminders";
 import { cleanTitle } from "../sort";
+import { markDone } from "../items";
 
 export type AcceptEdits = Partial<{ title: string; kind: "todo" | "followup"; person: string | null; dueAt: string | null; remindAt: string | null }>;
 
@@ -12,6 +13,15 @@ export async function acceptSuggestion(user: User, id: string, edits: AcceptEdit
   if (!s || s.userId !== user.id) throw new HttpError(404, "Not found");
   if (s.status === "accepted" && s.itemId) return { itemId: s.itemId, already: true };
   if (s.status !== "pending") throw new HttpError(409, "Already decided");
+
+  if (s.type === "close_item") {
+    // "Looks done?" -> Mark done. The item must still be Matt's.
+    const claimed = await prisma.suggestion.updateMany({ where: { id, status: "pending" }, data: { status: "accepted", decidedAt: new Date() } });
+    if (claimed.count === 0) throw new HttpError(409, "Already decided");
+    const item = s.itemId ? await prisma.item.findUnique({ where: { id: s.itemId } }) : null;
+    if (item && item.ownerId === user.id && (item.status === "inbox" || item.status === "today")) await markDone(user, item.id);
+    return { itemId: s.itemId, already: false, closed: true };
+  }
 
   const title = edits.title?.trim() ? cleanTitle(edits.title) : s.title;
   const kind = edits.kind ?? (s.kind === "followup" ? "followup" : "todo");
@@ -44,6 +54,9 @@ export async function acceptSuggestion(user: User, id: string, edits: AcceptEdit
         remindAt,
         needsCheck: false,
         sortConfidence: 1,
+        // Keep the Gmail thread so a later reply can suggest closing this item.
+        sourceThreadId: s.source === "email" ? s.threadId : null,
+        sourceMessageId: s.source === "email" ? s.sourceRef.split("#")[0] : null,
       },
     });
     await tx.suggestion.update({ where: { id }, data: { itemId: item.id } });
@@ -60,10 +73,28 @@ export async function dismissSuggestion(user: User, id: string) {
   return { ok: true };
 }
 
-export function pendingSuggestions(userId: string) {
-  return prisma.suggestion.findMany({ where: { userId, status: "pending" }, orderBy: { createdAt: "desc" }, take: 100 });
+/**
+ * Pending suggestions, with the target item for "Looks done?" ones. Close suggestions whose
+ * item was finished some other way are left out (and quietly dismissed).
+ */
+export async function pendingSuggestions(userId: string) {
+  const list = await prisma.suggestion.findMany({ where: { userId, status: "pending" }, orderBy: { createdAt: "desc" }, take: 100 });
+  const ids = list.filter((s) => s.type === "close_item" && s.itemId).map((s) => s.itemId!);
+  const items = ids.length ? await prisma.item.findMany({ where: { id: { in: ids }, ownerId: userId }, select: { id: true, title: true, status: true } }) : [];
+  const open = new Map(items.filter((i) => i.status === "inbox" || i.status === "today").map((i) => [i.id, i]));
+  const stale = list.filter((s) => s.type === "close_item" && !open.has(s.itemId ?? "")).map((s) => s.id);
+  if (stale.length) await prisma.suggestion.updateMany({ where: { id: { in: stale }, status: "pending" }, data: { status: "dismissed", decidedAt: new Date() } });
+  return list
+    .filter((s) => !stale.includes(s.id))
+    .map((s) => ({ ...s, itemTitle: s.type === "close_item" ? (open.get(s.itemId!)?.title ?? s.title) : null }));
 }
 
-export function pendingCount(userId: string) {
-  return prisma.suggestion.count({ where: { userId, status: "pending" } });
+export async function pendingCount(userId: string) {
+  return (await pendingSuggestions(userId)).length;
+}
+
+/** Item ids with a pending "Looks done?" suggestion (for the small hint on the item). */
+export async function closeHintIds(userId: string): Promise<Set<string>> {
+  const rows = await prisma.suggestion.findMany({ where: { userId, type: "close_item", status: "pending" }, select: { itemId: true } });
+  return new Set(rows.map((r) => r.itemId!).filter(Boolean));
 }

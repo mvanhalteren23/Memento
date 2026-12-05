@@ -106,7 +106,7 @@ export function TodayClient({
               {focus.title}
             </div>
             <div className="muted small">
-              {[focus.person, whenLabel(focus.dueAt, focus.remindAt), focus.owner && focus.owner.id !== meId ? `from ${focus.owner.name}` : null]
+              {[focus.person, whenLabel(focus.dueAt, focus.remindAt), focus.owner && focus.owner.id !== meId ? `from ${focus.owner.name}` : null, focus.closeHint ? "reply sent — done?" : null]
                 .filter(Boolean)
                 .join(" · ")}
             </div>

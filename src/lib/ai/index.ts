@@ -2,6 +2,7 @@ import { describeNow } from "../dates";
 import { buildEmailPrompt, EMAIL_SCHEMA, EMAIL_SYSTEM, EmailIn } from "../suggest/email";
 import { EventLite, PREP_SCHEMA, PREP_SYSTEM } from "../suggest/calendar";
 import { formatDay, formatTime } from "../time";
+import { buildClosePrompt, CLOSE_SCHEMA, CLOSE_SYSTEM, SentIn, TaskForClose } from "../suggest/close";
 import { AI_DRAFT_MODEL, AI_SORT_MODEL } from "../env";
 import { structured } from "./client";
 import { DRAFT_SCHEMA, DRAFT_SYSTEM, RERANK_SCHEMA, RERANK_SYSTEM, SORT_SCHEMA, SORT_SYSTEM, sortUser } from "./prompts";
@@ -75,4 +76,17 @@ export async function aiJudgePrep(events: EventLite[], now: Date): Promise<unkno
     maxTokens: 800,
   });
   return out.events;
+}
+
+/** Does a reply Matt sent complete this to-do? Raw verdict; decideClose() applies the vetoes. */
+export async function aiJudgeClose(task: TaskForClose, sent: SentIn, now: Date): Promise<unknown> {
+  const { text } = buildClosePrompt(task, sent);
+  return structured<unknown>({
+    model: AI_SORT_MODEL(),
+    system: `${CLOSE_SYSTEM}\nNow: ${describeNow(now)}`,
+    user: text,
+    name: "reply_verdict",
+    schema: CLOSE_SCHEMA,
+    maxTokens: 300,
+  });
 }

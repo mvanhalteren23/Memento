@@ -118,7 +118,7 @@ describe.skipIf(!url)("google sync (database)", async () => {
     await ingestEmails(matt, [email("m1")], oneTask, now);
     const [s] = await pendingSuggestions(matt.id);
     const { itemId } = await acceptSuggestion(matt, s.id, { title: "Send Dave the revised quote" });
-    const item = await prisma.item.findUniqueOrThrow({ where: { id: itemId }, include: { capture: true } });
+    const item = await prisma.item.findUniqueOrThrow({ where: { id: itemId! }, include: { capture: true } });
     expect(item).toMatchObject({ title: "Send Dave the revised quote", needsCheck: false, status: "inbox", ownerId: matt.id, kind: "followup", person: "Dave" });
     expect(item.capture.source).toBe("email");
     expect((await prisma.suggestion.findUniqueOrThrow({ where: { id: s.id } })).status).toBe("accepted");

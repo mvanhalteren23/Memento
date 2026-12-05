@@ -54,6 +54,11 @@ enum SuggestionSource {
   calendar
 }
 
+enum SuggestionType {
+  new_item
+  close_item
+}
+
 enum SuggestionStatus {
   pending
   accepted
@@ -147,6 +152,9 @@ model Item {
   captureId      String
   capture        Capture    @relation(fields: [captureId], references: [id])
   lastSurfacedAt DateTime?
+  /// For items accepted from an email suggestion: the Gmail thread and message they came from.
+  sourceThreadId  String?
+  sourceMessageId String?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
   doneAt         DateTime?
@@ -157,6 +165,7 @@ model Item {
   @@index([assigneeId, status])
   @@index([visibility, status])
   @@index([remindAt])
+  @@index([ownerId, sourceThreadId])
 }
 
 model Project {
@@ -202,7 +211,10 @@ model Suggestion {
   userId    String
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   source    SuggestionSource
+  /// new_item: propose a to-do. close_item: propose marking itemId done (Matt replied in the thread).
+  type      SuggestionType   @default(new_item)
   /// Gmail message id or calendar event id, plus "#n" when one email yields several suggestions.
+  /// For close_item: "close:<itemId>:<sent message id>".
   sourceRef String
   threadId  String?
   title     String
@@ -216,12 +228,14 @@ model Suggestion {
   subject   String?
   reason    String
   status    SuggestionStatus @default(pending)
+  /// new_item: the item created on accept. close_item: the item it proposes to close.
   itemId    String?
   createdAt DateTime         @default(now())
   decidedAt DateTime?
 
   @@unique([userId, source, sourceRef])
   @@index([userId, status])
+  @@index([itemId, type, status])
 }
 
 /// Every email / calendar event the AI has already looked at (with or without a suggestion),
