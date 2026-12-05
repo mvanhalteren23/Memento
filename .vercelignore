@@ -1,1 +1,2 @@
-android/
+# Only the top-level Android project (not src/lib/android).
+/android
