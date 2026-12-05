@@ -169,6 +169,21 @@ jobs:
         if: always()
         run: cat launch-test/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
+      # Also leave the result on the commit, readable without opening the Actions logs.
+      - name: Post the result on the commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            cat launch-test/summary.md 2>/dev/null || echo "No launch-test summary (the emulator step failed before the test ran)."
+            for f in launch-test/crash-*.txt launch-test/twa-lines.txt launch-test/install-*.txt; do
+              [ -s "$f" ] || continue
+              echo ""; echo "<details><summary>$(basename "$f")</summary>"; echo ""; echo '```'; head -80 "$f"; echo '```'; echo "</details>"
+            done
+          } > comment.md
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -F body=@comment.md > /dev/null
+
       - name: Logcat and screenshots
         if: always()
         uses: actions/upload-artifact@v4
