@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "./db";
+import { deviceUser, hasBearer } from "./devices";
 import { isAllowed } from "./env";
 import { HttpError } from "./http";
 
@@ -26,6 +27,15 @@ export async function apiUser() {
   const user = await currentUser();
   if (!user) throw new HttpError(401, "Not signed in");
   return user;
+}
+
+/**
+ * A browser session, or a linked Android phone ("Authorization: Bearer mdt1_…").
+ * A request with any bearer token is treated as a device and never falls back to cookies.
+ */
+export async function apiUserOrDevice(req: Request) {
+  if (hasBearer(req)) return { ...(await deviceUser(req)), via: "device" as const };
+  return { user: await apiUser(), deviceId: null, via: "session" as const };
 }
 
 /** Wrap a route handler: turns HttpError into a JSON response. */

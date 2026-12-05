@@ -7,7 +7,7 @@ import { useToast } from "./Toast";
 
 export type Sugg = {
   id: string;
-  source: "email" | "calendar";
+  source: "email" | "calendar" | "message";
   type?: "new_item" | "close_item";
   itemTitle?: string | null;
   title: string;
@@ -77,7 +77,11 @@ export function Suggestions({ items }: { items: Sugg[] }) {
           ) : (
           <div key={s.id} className="card sugg">
             <div className="from">
-              {s.source === "email" ? `${s.sender ?? "Email"}${s.subject ? ` · ${s.subject}` : ""}` : `Calendar · ${s.subject ?? ""}`}
+              {s.source === "email"
+                ? `${s.sender ?? "Email"}${s.subject ? ` · ${s.subject}` : ""}`
+                : s.source === "message"
+                  ? `${s.sender ?? "Message"} · ${s.subject ?? "Text"}`
+                  : `Calendar · ${s.subject ?? ""}`}
             </div>
             <div className="t">{s.title}</div>
             <div className="why">

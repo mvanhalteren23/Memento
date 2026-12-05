@@ -191,17 +191,32 @@ export function safeLink(link: string | null | undefined): string | null {
 export const MAX_SENT_PER_CALL = 10;
 export type CloseJudge = (task: TaskForClose, sent: SentIn, now: Date) => Promise<unknown>;
 
-/** Thread ids of Matt's open, email-derived items (what the script may send replies for). */
+/**
+ * What the script may watch in Sent mail:
+ *  - threadIds: threads of Matt's open, email-derived items. Only replies in these are read and sent.
+ *  - watchThreadIds: threads with a pending email suggestion (they may become items before the
+ *    script next calls in). The script only uses these to decide whether a run should call
+ *    Memento; replies there are never sent unless the thread is in threadIds by then.
+ */
 export async function openEmailThreads(user: User) {
-  if (!user.emailSyncEnabled) return { paused: true, since: null as string | null, threadIds: [] as string[] };
-  const items = await prisma.item.findMany({
-    where: { ownerId: user.id, status: { in: ["inbox", "today"] }, sourceThreadId: { not: null } },
-    select: { sourceThreadId: true, createdAt: true },
-    orderBy: { createdAt: "asc" },
-    take: 500,
-  });
+  if (!user.emailSyncEnabled) return { paused: true, since: null as string | null, threadIds: [] as string[], watchThreadIds: [] as string[] };
+  const [items, pending] = await Promise.all([
+    prisma.item.findMany({
+      where: { ownerId: user.id, status: { in: ["inbox", "today"] }, sourceThreadId: { not: null } },
+      select: { sourceThreadId: true, createdAt: true },
+      orderBy: { createdAt: "asc" },
+      take: 400,
+    }),
+    prisma.suggestion.findMany({
+      where: { userId: user.id, source: "email", type: "new_item", status: "pending", threadId: { not: null } },
+      select: { threadId: true },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    }),
+  ]);
   const threadIds = [...new Set(items.map((i) => i.sourceThreadId!))];
-  return { paused: false, since: items[0]?.createdAt.toISOString() ?? null, threadIds };
+  const watchThreadIds = [...new Set(pending.map((p) => p.threadId!))].filter((t) => !threadIds.includes(t));
+  return { paused: false, since: items[0]?.createdAt.toISOString() ?? null, threadIds, watchThreadIds };
 }
 
 /**

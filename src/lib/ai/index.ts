@@ -3,6 +3,7 @@ import { buildEmailPrompt, EMAIL_SCHEMA, EMAIL_SYSTEM, EmailIn } from "../sugges
 import { EventLite, PREP_SCHEMA, PREP_SYSTEM } from "../suggest/calendar";
 import { formatDay, formatTime } from "../time";
 import { buildClosePrompt, CLOSE_SCHEMA, CLOSE_SYSTEM, SentIn, TaskForClose } from "../suggest/close";
+import { buildMessagePrompt, MESSAGE_SCHEMA, MESSAGE_SYSTEM, MessageIn } from "../suggest/message";
 import { AI_DRAFT_MODEL, AI_SORT_MODEL } from "../env";
 import { structured } from "./client";
 import { DRAFT_SCHEMA, DRAFT_SYSTEM, RERANK_SCHEMA, RERANK_SYSTEM, SORT_SCHEMA, SORT_SYSTEM, sortUser } from "./prompts";
@@ -89,4 +90,18 @@ export async function aiJudgeClose(task: TaskForClose, sent: SentIn, now: Date):
     schema: CLOSE_SCHEMA,
     maxTokens: 300,
   });
+}
+
+/** One chat message in (not from Naomi), the model's raw task list out (cleaned by normalizeEmailSuggestions). */
+export async function aiExtractMessage(msg: MessageIn, now: Date): Promise<unknown> {
+  const { text } = buildMessagePrompt(msg, describeNow(now));
+  const out = await structured<{ tasks: unknown }>({
+    model: AI_SORT_MODEL(),
+    system: MESSAGE_SYSTEM,
+    user: text,
+    name: "message_tasks",
+    schema: MESSAGE_SCHEMA,
+    maxTokens: 800,
+  });
+  return out.tasks;
 }

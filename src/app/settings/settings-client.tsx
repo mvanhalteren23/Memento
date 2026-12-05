@@ -24,7 +24,17 @@ const ago = (iso: string | null) => {
   return `${Math.round(m / 1440)} days ago`;
 };
 
-export function SettingsClient({ user, projects, google }: { user: S; projects: ProjectRef[]; google?: G | null }) {
+type Dev = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
+type A = {
+  configured: boolean;
+  devices: Dev[];
+  /** Owner only (null for Naomi). Empty list = use partnerDefault. */
+  partnerNames: string[] | null;
+  partnerDefault: string | null;
+  messagesSyncedAt: string | null;
+};
+
+export function SettingsClient({ user, projects, google, android }: { user: S; projects: ProjectRef[]; google?: G | null; android?: A }) {
   const [s, setS] = useState(user);
   const [g, setG] = useState(google ?? null);
   async function saveG(p: Partial<G>) {
@@ -134,6 +144,8 @@ export function SettingsClient({ user, projects, google }: { user: S; projects: 
         </>
       )}
 
+      {android && <AndroidSection a={android} />}
+
       <h2>Projects</h2>
       <div className="chips">
         {projects.map((p) => (
@@ -152,6 +164,85 @@ export function SettingsClient({ user, projects, google }: { user: S; projects: 
       </form>
 
       {pending > 0 && <p className="banner">{pending} capture(s) waiting to sync. They’ll send when you’re online.</p>}
+    </>
+  );
+}
+
+/** Linked Android phones (each has its own revocable token) and, for the owner, who counts as Naomi in texts. */
+function AndroidSection({ a }: { a: A }) {
+  const [devices, setDevices] = useState(a.devices);
+  const [names, setNames] = useState((a.partnerNames ?? []).join(", "));
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const router = useRouter();
+
+  async function connect() {
+    setBusy(true);
+    try {
+      const r = await api<{ device: Dev; intentLink: string; deepLink: string }>("/api/devices", { method: "POST", json: { name: "Pixel" } });
+      setDevices((d) => [{ ...r.device, createdAt: String(r.device.createdAt), lastUsedAt: null, revokedAt: null }, ...d]);
+      // Hand the token straight to the app; it is never shown on screen.
+      location.href = /Android/i.test(navigator.userAgent) ? r.intentLink : r.deepLink;
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Couldn't connect");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function revoke(d: Dev) {
+    if (!confirm(`Disconnect "${d.name}"? The app on that phone stops working until you connect it again.`)) return;
+    await api(`/api/devices/${d.id}`, { method: "DELETE" });
+    setDevices((list) => list.map((x) => (x.id === d.id ? { ...x, revokedAt: new Date().toISOString() } : x)));
+    router.refresh();
+  }
+  async function saveNames(e: React.FormEvent) {
+    e.preventDefault();
+    const list = names.split(",").map((n) => n.trim()).filter(Boolean).slice(0, 10);
+    await api("/api/settings", { method: "PATCH", json: { partnerContactNames: list } });
+    toast("Saved");
+  }
+
+  return (
+    <>
+      <h2>Android app</h2>
+      <p className="muted small">Instant voice capture, a home-screen widget, and (on your phone only) tasks from your texts.</p>
+      <button className="btn primary" onClick={connect} disabled={busy}>
+        Connect Android app
+      </button>
+      {!a.configured && <p className="muted small">Open this page inside the Memento app on your phone, then tap Connect.</p>}
+      {devices.length > 0 && (
+        <div className="list" style={{ marginTop: 10 }}>
+          {devices.map((d) => (
+            <div key={d.id} className="row">
+              <div className="grow">
+                <div className="t">{d.name}</div>
+                <div className="meta">
+                  <span>connected {ago(d.createdAt)}</span>
+                  {d.revokedAt ? <span className="tag">disconnected</span> : <span>last used {ago(d.lastUsedAt)}</span>}
+                </div>
+              </div>
+              {!d.revokedAt && (
+                <button className="chip" onClick={() => revoke(d)}>
+                  Disconnect
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {a.partnerNames && (
+        <>
+          <h2>Texts from {a.partnerDefault ?? "your partner"}</h2>
+          <p className="muted small">
+            Messages from these contact names go straight into your Inbox. Everyone else&apos;s become suggestions. Separate names with commas; leave empty to use
+            &ldquo;{a.partnerDefault ?? "her name"}&rdquo;. Texts checked {ago(a.messagesSyncedAt)}.
+          </p>
+          <form className="search" onSubmit={saveNames}>
+            <input className="input" value={names} onChange={(e) => setNames(e.target.value)} placeholder={a.partnerDefault ?? "Naomi"} />
+            <button className="btn">Save</button>
+          </form>
+        </>
+      )}
     </>
   );
 }

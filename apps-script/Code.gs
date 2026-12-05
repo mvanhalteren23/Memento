@@ -10,9 +10,22 @@
  *     email-derived to-dos came from, that reply goes to Memento, which may *suggest*
  *     closing the to-do. Replies in any other thread are never sent.
  *
+ * Saving database hours: Memento's database (Neon Free) sleeps after 5 idle minutes and
+ * every call from this script wakes it. So each 10-minute run first looks at Gmail and
+ * Calendar on Google's side only, and calls Memento only when there is something to send:
+ *   - email: new Primary mail (at most every EMAIL_MIN_GAP_MIN minutes, default 30),
+ *     or a reply in a tracked thread
+ *   - calendar read: checked at most hourly; sent only when the events changed (or every 6 h)
+ *   - calendar write: at most hourly, and only in a run that is calling Memento anyway
+ *     (or after 6 h)
+ * Once one call is made the database is awake for a few minutes, so everything else that is
+ * due goes in the same run.
+ *
  * Script properties (Project Settings -> Script properties):
  *   MEMENTO_URL    e.g. https://memento-xxxx.vercel.app   (no trailing slash)
  *   MEMENTO_TOKEN  the same value as GOOGLE_SCRIPT_TOKEN in Vercel
+ *   EMAIL_MIN_GAP_MIN  optional: minutes between email sends (default 30; 0 = every run)
+ * Everything else in Script properties is bookkeeping the script writes itself.
  *
  * Logs contain counts only, never email or event content.
  */
@@ -27,6 +40,13 @@ var CAL_DAYS = 14;
 var TRIGGER_FN = 'sync';
 var MAX_SENT_PER_RUN = 20;
 var REPLY_CHARS = 4000;
+var HOUR_MS = 3600 * 1000;
+var DEFAULT_EMAIL_GAP_MIN = 30;
+var CAL_CHECK_MS = HOUR_MS;        // read Google Calendar at most hourly
+var CAL_HEARTBEAT_MS = 6 * HOUR_MS; // ...and post it at least every 6 h even if unchanged
+var OUTBOX_MIN_MS = HOUR_MS;        // calendar write at most hourly
+var OUTBOX_MAX_MS = 6 * HOUR_MS;    // ...and at least every 6 h
+var MAX_TRACKED = 450;              // thread ids kept in Script properties (9 kB limit)
 
 /** Run once by hand after setting the two script properties. Safe to run again. */
 function setup() {
@@ -40,12 +60,12 @@ function setup() {
   ScriptApp.newTrigger(TRIGGER_FN).timeBased().everyMinutes(10).create();
   ensureMementoCalendar_();
   console.log('Memento: trigger installed (every 10 minutes). Running a first sync now.');
-  sync();
+  runOnce();
 }
 
-/** Manual test run. */
+/** Manual test run: sends everything now, ignoring the hourly limits. */
 function runOnce() {
-  sync();
+  sync_(true);
 }
 
 /** Remove the trigger (pauses everything from the Google side). */
@@ -56,14 +76,51 @@ function uninstall() {
   console.log('Memento: trigger removed.');
 }
 
+/** The 10-minute trigger. */
 function sync() {
+  sync_(false);
+}
+
+function now_() {
+  return Date.now();
+}
+
+function sync_(force) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return; // previous run still going
   try {
-    safe_('email', syncEmail_);
-    safe_('sent replies', syncSent_);
-    safe_('calendar read', syncCalendarRead_);
-    safe_('calendar write', syncCalendarWrite_);
+    var props = PropertiesService.getScriptProperties();
+    var t = now_();
+    var num = function (k) { return Number(props.getProperty(k) || 0); };
+
+    // 1. Look on Google's side only. Nothing here calls Memento.
+    var email = safe_('email check', checkEmail_) || { msgs: [], cursor: 0, failed: true };
+    var sent = safe_('sent check', function () { return checkSent_(t); }) || { refs: [], cursor: 0, failed: true };
+    var cal = null;
+    if (force || t - num('CAL_CHECKED_MS') >= CAL_CHECK_MS) cal = safe_('calendar check', checkCalendar_);
+    var calPost = !!cal && (force || cal.hash !== props.getProperty('CAL_HASH') || t - num('CAL_POSTED_MS') >= CAL_HEARTBEAT_MS);
+    if (cal) props.setProperty('CAL_CHECKED_MS', String(t));
+
+    var gap = props.getProperty('EMAIL_MIN_GAP_MIN');
+    var gapMs = (gap === null || gap === '' || isNaN(Number(gap)) ? DEFAULT_EMAIL_GAP_MIN : Math.max(0, Number(gap))) * 60000;
+    var emailDue = email.msgs.length > 0 && (force || t - num('EMAIL_POSTED_MS') >= gapMs);
+    var outboxDue = force || t - num('OUTBOX_MS') >= OUTBOX_MAX_MS;
+
+    if (!(emailDue || sent.refs.length || calPost || outboxDue)) {
+      // Quiet run: Memento (and its database) is not contacted at all.
+      if (!email.failed && !email.msgs.length) props.setProperty('GMAIL_CURSOR_MS', String(email.cursor));
+      if (!sent.failed) props.setProperty('GMAIL_SENT_CURSOR_MS', String(sent.cursor));
+      console.log('Memento: nothing to send' + (email.msgs.length ? ' yet (' + email.msgs.length + ' new email waiting for the next send)' : '') + '; server not contacted.');
+      return;
+    }
+
+    // 2. Memento's database is now awake anyway, so send everything that is due.
+    if (!email.failed) safe_('email', function () { return postEmail_(email); });
+    var tracked = safe_('tracked threads', refreshTracked_);
+    if (tracked) sent = safe_('sent check', function () { return checkSent_(t); }) || sent; // again, with the fresh list
+    if (!sent.failed) safe_('sent replies', function () { return postSent_(sent, tracked); });
+    if (calPost) safe_('calendar read', function () { return postCalendar_(cal); });
+    if (force || t - num('OUTBOX_MS') >= OUTBOX_MIN_MS) safe_('calendar write', syncCalendarWrite_);
   } finally {
     lock.releaseLock();
   }
@@ -72,10 +129,12 @@ function sync() {
 function safe_(name, fn) {
   try {
     var r = fn();
-    console.log('Memento ' + name + ': ' + JSON.stringify(r));
+    if (r && r.log !== false) console.log('Memento ' + name + ': ' + JSON.stringify(r.log || r));
+    return r;
   } catch (e) {
     // Message only: never log email or event content.
     console.error('Memento ' + name + ' failed: ' + (e && e.message ? String(e.message).slice(0, 200) : 'unknown'));
+    return null;
   }
 }
 
@@ -99,10 +158,11 @@ function api_(method, path, body) {
 
 /* ---------------- Gmail (read-only) ---------------- */
 
-function syncEmail_() {
+/** New Primary mail since the cursor (Google side only). */
+function checkEmail_() {
   var props = PropertiesService.getScriptProperties();
   var cursor = Number(props.getProperty('GMAIL_CURSOR_MS') || 0);
-  if (!cursor) cursor = Date.now() - FIRST_RUN_LOOKBACK_MS; // first run: last 24h only
+  if (!cursor) cursor = now_() - FIRST_RUN_LOOKBACK_MS; // first run: last 24h only
   var me = myAddress_();
 
   var q = 'category:primary -in:chats -from:me after:' + Math.floor(cursor / 1000 - 60);
@@ -126,8 +186,18 @@ function syncEmail_() {
     msgs.push({ raw: m, internal: internal, from: from });
   });
   msgs.sort(function (a, b) { return a.internal - b.internal; });
-  msgs = msgs.slice(0, MAX_EMAILS_PER_RUN);
+  return { msgs: msgs.slice(0, MAX_EMAILS_PER_RUN), cursor: cursor, log: { newEmail: msgs.length } };
+}
 
+function postEmail_(email) {
+  var props = PropertiesService.getScriptProperties();
+  var msgs = email.msgs;
+  var cursor = email.cursor;
+  if (!msgs.length) {
+    props.setProperty('GMAIL_CURSOR_MS', String(cursor));
+    return { log: false };
+  }
+  props.setProperty('EMAIL_POSTED_MS', String(now_()));
   var sent = 0, created = 0, paused = false;
   for (var i = 0; i < msgs.length; i += EMAIL_BATCH) {
     var batch = msgs.slice(i, i + EMAIL_BATCH);
@@ -161,7 +231,6 @@ function syncEmail_() {
     }
     props.setProperty('GMAIL_CURSOR_MS', String(cursor));
   }
-  if (!msgs.length) props.setProperty('GMAIL_CURSOR_MS', String(cursor));
   return { checked: msgs.length, sent: sent, suggestions: created, paused: paused };
 }
 
@@ -222,23 +291,26 @@ function decode_(part) {
 /* ---------------- Sent replies (read-only) ---------------- */
 
 /**
- * Only replies in threads Memento is tracking (open email-derived to-dos) are read in
- * full and sent. Progress is kept in GMAIL_SENT_CURSOR_MS; nothing in Gmail is changed.
+ * Tracked threads are cached in TRACKED_THREADS so a quiet run can decide on Google's side
+ * whether there is a reply worth sending. The cache holds threads of Matt's open email
+ * to-dos plus threads with a pending email suggestion (which may become a to-do), and is
+ * refreshed from Memento in every run that calls Memento anyway.
  */
-function syncSent_() {
+function trackedCache_() {
+  var raw = PropertiesService.getScriptProperties().getProperty('TRACKED_THREADS') || '';
+  var set = {};
+  raw.split(',').forEach(function (t) { if (t) set[t] = true; });
+  return set;
+}
+
+/** Sent mail since the sent cursor whose thread is (probably) tracked. Lists ids only: nothing is opened. */
+function checkSent_(runStart) {
   var props = PropertiesService.getScriptProperties();
-  var runStart = Date.now();
   var cursor = Number(props.getProperty('GMAIL_SENT_CURSOR_MS') || 0);
   if (!cursor) cursor = runStart - FIRST_RUN_LOOKBACK_MS; // first run: last 24h only
-
-  var open = api_('get', '/api/email/open-threads');
-  var threads = {};
-  (open.threadIds || []).forEach(function (t) { threads[t] = true; });
-  if (open.paused || !(open.threadIds || []).length) {
-    // Nothing tracked: nothing to read. Move on so there's no backlog later.
-    props.setProperty('GMAIL_SENT_CURSOR_MS', String(Math.max(cursor, runStart - 120000)));
-    return { tracked: 0, sent: 0, paused: !!open.paused };
-  }
+  var quietCursor = Math.max(cursor, runStart - 120000);
+  var cache = trackedCache_();
+  if (!Object.keys(cache).length) return { refs: [], since: cursor, cursor: quietCursor, log: false };
 
   var q = 'in:sent after:' + Math.floor(cursor / 1000 - 60);
   var refs = [];
@@ -248,10 +320,36 @@ function syncSent_() {
     (list.messages || []).forEach(function (m) { refs.push(m); });
     pageToken = list.nextPageToken;
   } while (pageToken && refs.length < 300);
+  var hits = refs.filter(function (r) { return cache[r.threadId]; });
+  return { refs: hits, since: cursor, cursor: quietCursor, runStart: runStart, log: { trackedReplies: hits.length } };
+}
 
-  // Keep only tracked threads BEFORE reading anything else.
+/** Ask Memento which threads it tracks (only in runs that already call Memento). */
+function refreshTracked_() {
+  var open = api_('get', '/api/email/open-threads');
+  var strict = open.paused ? [] : open.threadIds || [];
+  var all = strict.concat(open.paused ? [] : open.watchThreadIds || []);
+  var seen = {}, keep = [];
+  all.forEach(function (t) {
+    if (t && !seen[t] && keep.length < MAX_TRACKED && /^[A-Za-z0-9_-]{1,64}$/.test(t)) {
+      seen[t] = true;
+      keep.push(t);
+    }
+  });
+  PropertiesService.getScriptProperties().setProperty('TRACKED_THREADS', keep.join(','));
+  var strictSet = {};
+  strict.forEach(function (t) { strictSet[t] = true; });
+  return { strict: strictSet, log: { tracked: strict.length, watching: keep.length - strict.length, paused: !!open.paused } };
+}
+
+/** Read and send only replies in threads Memento confirmed it tracks right now. */
+function postSent_(sent, tracked) {
+  var props = PropertiesService.getScriptProperties();
+  if (!tracked) return { log: false }; // couldn't refresh: keep the cursor, try next time
+  var cursor = sent.since;
+  var threads = tracked.strict;
   var msgs = [];
-  refs.forEach(function (ref) {
+  sent.refs.forEach(function (ref) {
     if (!threads[ref.threadId]) return;
     var m = Gmail.Users.Messages.get('me', ref.id, { format: 'full' });
     var internal = Number(m.internalDate);
@@ -262,7 +360,7 @@ function syncSent_() {
   msgs.sort(function (a, b) { return a.internal - b.internal; });
   msgs = msgs.slice(0, MAX_SENT_PER_RUN);
 
-  var sent = 0, created = 0;
+  var count = 0, created = 0;
   for (var i = 0; i < msgs.length; i += EMAIL_BATCH) {
     var batch = msgs.slice(i, i + EMAIL_BATCH);
     var res = api_('post', '/api/ingest/sent', {
@@ -285,16 +383,16 @@ function syncSent_() {
     for (var j = 0; j < batch.length; j++) {
       if (!done[batch[j].raw.id]) {
         props.setProperty('GMAIL_SENT_CURSOR_MS', String(cursor));
-        return { tracked: open.threadIds.length, sent: sent, suggestions: created, retryLater: batch.length - j };
+        return { sent: count, suggestions: created, retryLater: batch.length - j };
       }
       cursor = Math.max(cursor, batch[j].internal);
-      sent++;
+      count++;
     }
   }
   // Everything relevant is handled (more than MAX_SENT_PER_RUN waits for the next run).
-  if (msgs.length < MAX_SENT_PER_RUN) cursor = Math.max(cursor, runStart - 120000);
+  if (msgs.length < MAX_SENT_PER_RUN) cursor = Math.max(cursor, sent.cursor);
   props.setProperty('GMAIL_SENT_CURSOR_MS', String(cursor));
-  return { tracked: open.threadIds.length, sent: sent, suggestions: created };
+  return msgs.length ? { sent: count, suggestions: created } : { log: false };
 }
 
 /** His reply only: cut "On ... wrote:", forwarded/original-message blocks and ">" lines. */
@@ -363,7 +461,8 @@ function dateOnly_(s) {
   return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
 }
 
-function syncCalendarRead_() {
+/** Read the next 14 days (Google side only) and hash them, so unchanged calendars are not re-sent. */
+function checkCalendar_() {
   var memId = ensureMementoCalendar_();
   var from = startOfToday_();
   var to = new Date(from.getTime() + CAL_DAYS * 86400000);
@@ -397,13 +496,29 @@ function syncCalendarRead_() {
       pageToken = res.nextPageToken;
     } while (pageToken && events.length < 500);
   });
-  var r = api_('post', '/api/ingest/calendar', { windowStart: from.toISOString(), windowEnd: to.toISOString(), events: events.slice(0, 500) });
-  return { calendars: cals.length - 1, events: events.length, prep: r.prep || 0, paused: !!r.paused };
+  events = events.slice(0, 500);
+  // The hash covers the events only (not the moving window), so a quiet calendar stays quiet.
+  var hash = hash_(JSON.stringify(events));
+  return { windowStart: from.toISOString(), windowEnd: to.toISOString(), events: events, hash: hash, log: { events: events.length } };
+}
+
+function postCalendar_(cal) {
+  var props = PropertiesService.getScriptProperties();
+  var r = api_('post', '/api/ingest/calendar', { windowStart: cal.windowStart, windowEnd: cal.windowEnd, events: cal.events });
+  props.setProperty('CAL_HASH', cal.hash);
+  props.setProperty('CAL_POSTED_MS', String(now_()));
+  return { events: cal.events.length, prep: r.prep || 0, paused: !!r.paused };
+}
+
+function hash_(text) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, text, Utilities.Charset.UTF_8);
+  return Utilities.base64Encode(bytes);
 }
 
 /** Reconcile the "Memento" calendar to Memento's outbox. Only ever touches that one calendar. */
 function syncCalendarWrite_() {
   var out = api_('get', '/api/calendar/outbox');
+  PropertiesService.getScriptProperties().setProperty('OUTBOX_MS', String(now_()));
   if (out.paused) return { paused: true };
   var calId = ensureMementoCalendar_();
   var from = new Date(new Date(out.windowStart).getTime() - 86400000);

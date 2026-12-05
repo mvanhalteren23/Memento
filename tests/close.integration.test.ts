@@ -65,6 +65,15 @@ describe.skipIf(!url)("close suggestions (database)", async () => {
     expect((await threadsGET(req("/api/email/open-threads", null))).status).toBe(401);
   });
 
+  it("threads with a pending email suggestion are watched (for the script's gating) but not tracked", async () => {
+    await emailItem("m1", "Reply to daycare about holidays");
+    await ingestEmails(matt, [{ id: "m3", threadId: "t-m3", from: "Dave <d@x.test>", subject: "Quote", date: now.toISOString(), bodyText: "?" }], async () => [{ title: "Send the quote", kind: "todo", reason: "asked" }], now);
+    expect(await openEmailThreads(matt)).toMatchObject({ threadIds: ["t-m1"], watchThreadIds: ["t-m3"] });
+    // A reply in a watched-only thread is never judged.
+    expect(await ingestSent(matt, [reply("s3", "t-m3")], judgeYes, now)).toMatchObject({ done: ["s3"], created: 0 });
+    expect(judgeCalls).toBe(0);
+  });
+
   it("a reply in an untracked thread is ignored without calling the AI", async () => {
     await emailItem("m1", "Reply to daycare about holidays");
     const r = await ingestSent(matt, [reply("s1", "t-other")], judgeYes, now);
