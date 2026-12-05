@@ -21,6 +21,10 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      apk_name: ${{ steps.out.outputs.apk_name }}
+      cert: ${{ steps.out.outputs.cert }}
+      mode: ${{ steps.sign.outputs.mode }}
     defaults:
       run:
         working-directory: android
@@ -70,8 +74,15 @@ jobs:
           path: ~/.android/debug.keystore
           key: memento-android-debug-keystore-v1
 
-      - name: Unit tests
+      - name: Unit tests and Robolectric launch smoke tests
         run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: android/app/build/reports/tests/
 
       - name: Build APK
         env:
@@ -92,9 +103,12 @@ jobs:
           echo "APK_NAME=$OUT" >> "$GITHUB_ENV"
 
       - name: Signing certificate fingerprint (for ANDROID_CERT_SHA256)
+        id: out
         run: |
           FP=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "dist/$APK_NAME" | grep -m1 'SHA-256 digest' | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//')
           echo "CERT_SHA256=$FP" >> "$GITHUB_ENV"
+          echo "cert=$FP" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
           {
             echo "### $APK_NAME"
             echo ""
@@ -110,6 +124,74 @@ jobs:
           name: ${{ env.APK_NAME }}
           path: android/dist/${{ env.APK_NAME }}
 
+
+  # Install the real APK on an Android 16 emulator with Google Play (so Chrome is there, like on
+  # the Pixel), open it from the launcher and fail on a crash. The previous release is opened
+  # first for comparison, then the new APK is installed over it as an update.
+  launch-test:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.apk.outputs.apk_name }}
+          path: apk
+
+      - name: Previous release APK (for comparison)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p old
+          gh release download android-v1.0.1 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir old || echo "no previous release"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OUT_DIR: ${{ github.workspace }}/launch-test
+        with:
+          api-level: 36
+          target: google_apis_playstore
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/ci/launch-test.sh "apk/${{ needs.apk.outputs.apk_name }}" "$(ls old/*.apk 2>/dev/null | head -1)"
+
+      - name: Summary
+        if: always()
+        run: cat launch-test/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      - name: Logcat and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-test-logcat
+          path: launch-test/
+
+  release:
+    needs: [apk, launch-test]
+    # A crash found by the emulator blocks the release; emulator trouble that isn't a crash
+    # (cancelled/skipped) doesn't.
+    if: always() && needs.apk.result == 'success' && needs.launch-test.result != 'failure'
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: 1.0.${{ github.run_number }}
+      APK_NAME: ${{ needs.apk.outputs.apk_name }}
+      CERT_SHA256: ${{ needs.apk.outputs.cert }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.apk.outputs.apk_name }}
+          path: dist
+
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,7 +199,7 @@ jobs:
           TAG="android-v$VERSION_NAME"
           PRE=""
           [ "$GITHUB_REF_NAME" = "${{ github.event.repository.default_branch }}" ] || PRE="--prerelease"
-          if [ "${{ steps.sign.outputs.mode }}" = "release" ]; then
+          if [ "${{ needs.apk.outputs.mode }}" = "release" ]; then
             SIGN="Release-signed."
           else
             SIGN="**Debug-signed** (no release key set up yet; see android/README.md). Fine for your own phone."
@@ -129,6 +211,8 @@ jobs:
 
           Signing certificate SHA-256 (for \`ANDROID_CERT_SHA256\`): \`$CERT_SHA256\`
 
-          Install: on the phone, open this page, tap **$APK_NAME**, then Open. See android/README.md.
+          Opened on an Android 16 emulator (with Chrome) by CI without crashing; see the run's "Emulator launch test" summary.
+
+          Install: on the phone, open this page, tap **$APK_NAME**, then Open. It installs over an earlier version signed with the same key. See android/README.md.
           EOF
-          gh release create "$TAG" "dist/$APK_NAME" --title "Memento Android $VERSION_NAME" --notes-file notes.md --target "$GITHUB_SHA" $PRE
+          gh release create "$TAG" "dist/$APK_NAME" --title "Memento Android $VERSION_NAME" --notes-file notes.md --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" $PRE

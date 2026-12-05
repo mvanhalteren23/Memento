@@ -149,7 +149,9 @@ The Android app is the same Memento web app, opened full-screen through Chrome (
    - You can switch off Google Messages, WhatsApp or WhatsApp Business separately, or turn reading off entirely.
 9. **Which contact is Naomi:** in Memento's web **Settings → Texts from Naomi**, list the names she appears under in your Messages / WhatsApp contacts (for example `Naomi, Wife`). Empty means her Memento name. Emoji are ignored.
 
-**Updating:** install the newer APK from Releases the same way; it installs over the old one. If Android says the app "conflicts with an existing package", the signing key changed (see below): uninstall Memento first, install, and tap **Connect Android app** again.
+**Updating:** install the newer APK from Releases the same way; it installs over the old one. (Updating from 1.0.1: the launcher icon moved to a new screen inside the app, so if the Memento icon vanishes from your home screen, drag it back from the app list.)
+
+**If Memento ever crashes:** the next time you open it, it shows **Memento crashed last time** with **Copy details**. Tap it and paste the text to whoever is helping. The report stays on the phone and holds only the app and Android version, the phone model and the technical error. If Android says the app "conflicts with an existing package", the signing key changed (see below): uninstall Memento first, install, and tap **Connect Android app** again.
 
 #### Amazfit Balance (Zepp)
 Reminders now come from the **Memento** app rather than Chrome, so tell Zepp to pass them on:
