@@ -49,7 +49,8 @@ class StartActivity : ComponentActivity() {
     }
 
     private fun openWebApp() {
-        startActivity(Intent(this, LauncherActivity::class.java))
+        // NEW_TASK: LauncherActivity would otherwise restart itself in a new task anyway.
+        startActivity(Intent(this, LauncherActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }
 }

@@ -75,12 +75,19 @@ else
   echo "- New APK, second launch: **crashed**" >> "$OUT/summary.md"
   STATUS=1
 fi
+# For comparison: open the TWA activity directly (bypassing StartActivity).
+adb shell am force-stop "$PKG"
+open_app direct "$OLD_MAIN" || STATUS=1
+adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity" > "$OUT/top-direct.txt" || true
+echo "- Direct TWA launch, top activity: $(sed 's/^ *//' "$OUT/top-direct.txt")" >> "$OUT/summary.md"
 # Did the web app actually come up? (Chrome's custom tab on top, not our activity.)
 adb shell dumpsys activity activities | grep -m3 -E "topResumedActivity|ResumedActivity" > "$OUT/top-activity.txt" || true
 echo "- Top activity after launch: $(head -1 "$OUT/top-activity.txt" | sed 's/^ *//')" >> "$OUT/summary.md"
 # What started, in order (our activities, Chrome, the launcher), for the first new launch.
-grep -E "ActivityTaskManager: (START|Displayed)|ActivityTaskManager: Force finishing|TWALauncherActivity|TwaLauncher|SplashScreenStrategy|chrome|Chrome" "$OUT/logcat-new.txt" \
-  | grep -vE "chrome.*(Choreographer|cr_ChildProcessConn|GraphicsEnvironment)" | head -60 > "$OUT/activity-starts.txt" || true
+for l in new direct; do
+  echo "== $l"
+  grep -E "ActivityTaskManager: (START|Displayed)|Force finishing|TWALauncherActivity|TwaLauncher|TrustedWebActivity|CustomTabs|SplashScreen|cr_FirstRun|cr_CustomTab|cr_Twa|ActivityManager: (Start proc|Killing)" "$OUT/logcat-$l.txt" | head -40
+done > "$OUT/activity-starts.txt" || true
 grep -h "SplashImageTransferTask\|SplashScreenStrategy\|TwaLauncher" "$OUT"/logcat-*.txt | head -20 > "$OUT/twa-lines.txt" || true
 cat "$OUT/summary.md"
 exit $STATUS
