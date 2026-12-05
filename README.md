@@ -149,7 +149,7 @@ The Android app is the same Memento web app, opened full-screen through Chrome (
    - You can switch off Google Messages, WhatsApp or WhatsApp Business separately, or turn reading off entirely.
 9. **Which contact is Naomi:** in Memento's web **Settings → Texts from Naomi**, list the names she appears under in your Messages / WhatsApp contacts (for example `Naomi, Wife`). Empty means her Memento name. Emoji are ignored.
 
-**Updating:** install the newer APK from Releases the same way; it installs over the old one. (Updating from 1.0.1: the launcher icon moved to a new screen inside the app, so if the Memento icon vanishes from your home screen, drag it back from the app list.)
+**Updating:** install the newer APK from Releases the same way; it installs over the old one. (Coming from 1.0.1 or 1.0.3, which crashed on launch: those were signed with an older debug key, so **uninstall Memento first**, then install the new one and tap **Connect Android app** again. After that, updates install over each other.)
 
 **If Memento ever crashes:** the next time you open it, it shows **Memento crashed last time** with **Copy details**. Tap it and paste the text to whoever is helping. The report stays on the phone and holds only the app and Android version, the phone model and the technical error. If Android says the app "conflicts with an existing package", the signing key changed (see below): uninstall Memento first, install, and tap **Connect Android app** again.
 
@@ -161,7 +161,7 @@ Reminders now come from the **Memento** app rather than Chrome, so tell Zepp to 
 4. Test it: Memento **Settings → Send a test**. The watch should buzz.
 
 #### Release signing key (one time, on the Mac)
-Without these secrets, GitHub builds a **debug-signed** APK (named `…-DEBUG-SIGNED.apk`). It works fine on your phone, but if the debug key changes (GitHub forgets it after 7 days without a build), the next update must be installed fresh. A release key fixes that.
+Without these secrets, GitHub builds a **debug-signed** APK (named `…-DEBUG-SIGNED.apk`), always with the same debug key kept in GitHub's build cache (a weekly job keeps it from expiring once this is merged to `main`). If that cache is ever lost, the build says so, the key changes and the next update must be installed fresh. A release key avoids that for good.
 1. In Terminal (needs Java; if it says "Unable to locate a Java Runtime", run `brew install --cask temurin` first):
    ```bash
    keytool -genkeypair -v -keystore memento-release.jks -alias memento -keyalg RSA -keysize 4096 -validity 10000

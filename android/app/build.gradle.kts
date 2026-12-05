@@ -6,6 +6,7 @@ plugins {
 // Release signing comes from CI secrets (see android/README.md). Without them the build is
 // debug-signed and clearly named so.
 val keystorePath: String? = System.getenv("MEMENTO_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+val ciDebugKeystore: String? = System.getenv("MEMENTO_DEBUG_KEYSTORE")?.takeIf { it.isNotBlank() && file(it).exists() }
 
 android {
     namespace = "io.github.mvanhalteren23.memento"
@@ -31,6 +32,16 @@ android {
     }
 
     signingConfigs {
+        // CI keeps one debug key between builds (see .github/workflows/android.yml) so debug-signed
+        // updates install over each other. Locally the normal ~/.android/debug.keystore is used.
+        if (ciDebugKeystore != null) {
+            create("ciDebug") {
+                storeFile = file(ciDebugKeystore)
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (keystorePath != null) {
             create("release") {
                 storeFile = file(keystorePath)
@@ -42,6 +53,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (ciDebugKeystore != null) signingConfig = signingConfigs.getByName("ciDebug")
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (keystorePath != null) signingConfigs.getByName("release") else null

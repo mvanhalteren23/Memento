@@ -12,9 +12,14 @@ OUT=${OUT_DIR:-launch-test}
 mkdir -p "$OUT"
 WAIT=${WAIT_SECONDS:-45}
 
-open_app() { # label
+# The home-screen icon's activity. (Not "monkey -c LAUNCHER": that may pick the
+# "Memento Capture" icon instead, which never opens the web app.)
+NEW_MAIN=$PKG/.StartActivity
+OLD_MAIN=$PKG/com.google.androidbrowserhelper.trusted.LauncherActivity
+
+open_app() { # label component
   adb logcat -c
-  adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1
+  adb shell am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$2" > "$OUT/start-$1.txt" 2>&1
   sleep "$WAIT"
   adb shell screencap -p "/sdcard/$1.png" && adb pull "/sdcard/$1.png" "$OUT/$1.png" > /dev/null 2>&1
   adb logcat -d -v threadtime > "$OUT/logcat-$1.txt"
@@ -37,7 +42,7 @@ adb shell settings put global package_verifier_user_consent -1 > /dev/null 2>&1 
 
 if [ -n "$OLD" ] && [ -f "$OLD" ]; then
   adb install "$OLD" > "$OUT/install-old.txt" 2>&1
-  if open_app old; then
+  if open_app old "$OLD_MAIN"; then
     echo "- Previous release ($(basename "$OLD")): opened without crashing" >> "$OUT/summary.md"
   else
     echo "- Previous release ($(basename "$OLD")): **crashed on launch**:" >> "$OUT/summary.md"
@@ -55,7 +60,7 @@ else
 fi
 
 STATUS=0
-if open_app new; then
+if open_app new "$NEW_MAIN"; then
   echo "- New APK ($(basename "$NEW")): opened without crashing (waited ${WAIT}s)" >> "$OUT/summary.md"
 else
   echo "- New APK ($(basename "$NEW")): **crashed on launch**:" >> "$OUT/summary.md"
@@ -64,12 +69,15 @@ else
 fi
 # Second launch: the process is warm and Chrome is already set up.
 adb shell am force-stop "$PKG"
-if open_app new-again; then
+if open_app new-again "$NEW_MAIN"; then
   echo "- New APK, second launch: OK" >> "$OUT/summary.md"
 else
   echo "- New APK, second launch: **crashed**" >> "$OUT/summary.md"
   STATUS=1
 fi
+# Did the web app actually come up? (Chrome's custom tab on top, not our activity.)
+adb shell dumpsys activity activities | grep -m3 -E "topResumedActivity|ResumedActivity" > "$OUT/top-activity.txt" || true
+echo "- Top activity after launch: $(head -1 "$OUT/top-activity.txt" | sed 's/^ *//')" >> "$OUT/summary.md"
 grep -h "SplashImageTransferTask\|SplashScreenStrategy\|TwaLauncher" "$OUT"/logcat-*.txt | head -20 > "$OUT/twa-lines.txt" || true
 cat "$OUT/summary.md"
 exit $STATUS

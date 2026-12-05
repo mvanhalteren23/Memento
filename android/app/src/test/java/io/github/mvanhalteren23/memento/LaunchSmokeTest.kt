@@ -66,6 +66,27 @@ class LaunchSmokeTest {
         }
     }
 
+    /**
+     * The v1.0.1 launch crash (seen on the CI emulator): LauncherActivity.launchTwa() calls
+     * ManageDataLauncherActivity.addSiteSettingsShortcut(), which toggles that component. Android
+     * throws if the component isn't in the manifest. Robolectric doesn't check that when toggling,
+     * so check the manifest directly for every android-browser-helper component the library uses.
+     */
+    @Test fun everyAndroidBrowserHelperComponentItUsesIsDeclared() {
+        val pm = app.packageManager
+        for (cls in listOf(
+            "com.google.androidbrowserhelper.trusted.LauncherActivity",
+            "com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity",
+            "com.google.androidbrowserhelper.trusted.FocusActivity",
+            "com.google.androidbrowserhelper.trusted.WebViewFallbackActivity",
+            "com.google.androidbrowserhelper.trusted.NotificationPermissionRequestActivity",
+        )) {
+            pm.getActivityInfo(android.content.ComponentName(app.packageName, cls), 0) // throws NameNotFoundException if missing
+        }
+        pm.getServiceInfo(android.content.ComponentName(app.packageName, "com.google.androidbrowserhelper.trusted.DelegationService"), 0)
+        com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity.addSiteSettingsShortcut(app, null)
+    }
+
     @Test fun launcherHandsOverToTheTwaWhenThereIsNoCrash() {
         CrashReport.clear(app)
         val a = Robolectric.buildActivity(StartActivity::class.java).setup().get()

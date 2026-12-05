@@ -17,6 +17,7 @@
 
     <application
         android:name=".MementoApp"
+        android:manageSpaceActivity="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -84,6 +85,17 @@
             </intent-filter>
         </activity>
 
+        <!-- REQUIRED: LauncherActivity.launchTwa() always calls
+             ManageDataLauncherActivity.addSiteSettingsShortcut(), which enables/disables this
+             component. If it isn't declared, Android throws and the app crashes on every launch
+             (the v1.0.1 "Memento keeps stopping"). -->
+        <activity
+            android:name="com.google.androidbrowserhelper.trusted.ManageDataLauncherActivity"
+            android:exported="false">
+            <meta-data
+                android:name="android.support.customtabs.trusted.MANAGE_SPACE_URL"
+                android:value="@string/launch_url" />
+        </activity>
         <activity android:name="com.google.androidbrowserhelper.trusted.FocusActivity" />
         <activity
             android:name="com.google.androidbrowserhelper.trusted.WebViewFallbackActivity"

@@ -4,6 +4,9 @@ name: Android
 # Release-signed when the four MEMENTO_* signing secrets exist (see android/README.md);
 # otherwise debug-signed and named "...-DEBUG-SIGNED.apk".
 on:
+  # Weekly: touch the debug-key cache so GitHub doesn't evict it (caches unused for 7 days are dropped).
+  schedule:
+    - cron: "17 9 * * 1"
   push:
     paths:
       - "android/**"
@@ -18,7 +21,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Scheduled: only reads the debug-key cache so it isn't evicted. (Caches are per branch; the
+  # default branch's cache is shared with every branch, so this matters once merged to main.)
+  keep-debug-key:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/memento-debug/debug.keystore
+          key: memento-android-ci-debug-keystore-v2
+
   apk:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
@@ -65,14 +80,26 @@ jobs:
             echo "Signing: no release secrets, building a DEBUG-signed APK"
           fi
 
-      # Without release secrets, keep the same debug key between runs (so updates install over
-      # each other). GitHub drops caches unused for 7 days; then a new debug key is made.
-      - name: Reuse the debug key
-        if: steps.sign.outputs.mode == 'debug'
+      # Without release secrets, keep ONE debug key for every build (so updates install over each
+      # other and ANDROID_CERT_SHA256 stays valid). It lives in the Actions cache; the weekly
+      # schedule keeps the cache from expiring. Made once with keytool if the cache is empty.
+      - name: Restore the debug key
+        id: debugkey
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: memento-android-debug-keystore-v1
+          path: ${{ runner.temp }}/memento-debug/debug.keystore
+          key: memento-android-ci-debug-keystore-v2
+
+      - name: Create the debug key (first build only)
+        if: steps.debugkey.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/memento-debug"
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/memento-debug/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          echo "::warning::Made a NEW debug signing key. Debug builds now have a new SHA-256: uninstall the old app once and update ANDROID_CERT_SHA256."
+
+      - name: Use the debug key
+        run: echo "MEMENTO_DEBUG_KEYSTORE=$RUNNER_TEMP/memento-debug/debug.keystore" >> "$GITHUB_ENV"
 
       - name: Unit tests and Robolectric launch smoke tests
         run: ./gradlew --no-daemon testDebugUnitTest
@@ -130,6 +157,7 @@ jobs:
   # first for comparison, then the new APK is installed over it as an update.
   launch-test:
     needs: apk
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -195,7 +223,7 @@ jobs:
     needs: [apk, launch-test]
     # A crash found by the emulator blocks the release; emulator trouble that isn't a crash
     # (cancelled/skipped) doesn't.
-    if: always() && needs.apk.result == 'success' && needs.launch-test.result != 'failure'
+    if: always() && github.event_name != 'schedule' && needs.apk.result == 'success' && needs.launch-test.result != 'failure'
     runs-on: ubuntu-latest
     env:
       VERSION_NAME: 1.0.${{ github.run_number }}
