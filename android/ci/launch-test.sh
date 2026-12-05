@@ -78,6 +78,9 @@ fi
 # Did the web app actually come up? (Chrome's custom tab on top, not our activity.)
 adb shell dumpsys activity activities | grep -m3 -E "topResumedActivity|ResumedActivity" > "$OUT/top-activity.txt" || true
 echo "- Top activity after launch: $(head -1 "$OUT/top-activity.txt" | sed 's/^ *//')" >> "$OUT/summary.md"
+# What started, in order (our activities, Chrome, the launcher), for the first new launch.
+grep -E "ActivityTaskManager: (START|Displayed)|ActivityTaskManager: Force finishing|TWALauncherActivity|TwaLauncher|SplashScreenStrategy|chrome|Chrome" "$OUT/logcat-new.txt" \
+  | grep -vE "chrome.*(Choreographer|cr_ChildProcessConn|GraphicsEnvironment)" | head -60 > "$OUT/activity-starts.txt" || true
 grep -h "SplashImageTransferTask\|SplashScreenStrategy\|TwaLauncher" "$OUT"/logcat-*.txt | head -20 > "$OUT/twa-lines.txt" || true
 cat "$OUT/summary.md"
 exit $STATUS

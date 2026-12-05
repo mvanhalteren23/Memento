@@ -205,7 +205,7 @@ jobs:
         run: |
           {
             cat launch-test/summary.md 2>/dev/null || echo "No launch-test summary (the emulator step failed before the test ran)."
-            for f in launch-test/crash-*.txt launch-test/twa-lines.txt launch-test/install-*.txt; do
+            for f in launch-test/crash-*.txt launch-test/activity-starts.txt launch-test/twa-lines.txt launch-test/install-*.txt; do
               [ -s "$f" ] || continue
               echo ""; echo "<details><summary>$(basename "$f")</summary>"; echo ""; echo '```'; head -80 "$f"; echo '```'; echo "</details>"
             done
