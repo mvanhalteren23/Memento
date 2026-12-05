@@ -1,6 +1,6 @@
 # Memento Google sync: setup (about 10 minutes, on the Mac)
 
-This script runs **inside your own Google account**, not on Memento's server. Every 10 minutes it:
+This script runs **inside your own Google account**, not on Memento's server. Every 10 minutes it checks for changes on Google's side and, only when there's something new, it:
 
 1. **Reads** new mail in your Gmail **Primary** tab and sends it to Memento. Memento turns real asks, bills and appointments into **suggestions** for you to approve.
    - The script only has read-only Gmail access.
@@ -58,16 +58,20 @@ Also sign in to Memento once first, so your account exists.
 
 That's it. It now runs every 10 minutes by itself.
 
-## Updating the script (the "Looks done?" version)
+## Updating the script
 
-This version adds step 4. To update an existing install:
+This version adds the "Looks done?" step (4 above) and **saves database hours**: each 10-minute run now checks Gmail and Calendar on Google's side first and only calls Memento when there's something to send (see "Saving database hours" in the main README). To update an existing install:
 
 1. Open **Memento sync** at https://script.google.com.
 2. Replace everything in `Code.gs` with the new file and press **⌘S**.
-   - If your copy has extra lines in `setup()` that fill in `MEMENTO_URL` / `MEMENTO_TOKEN`, you can keep them. Nothing else depends on them.
+   - If your copy has extra lines in `setup()` that fill in `MEMENTO_URL` / `MEMENTO_TOKEN`, put them back the same way. `setup()` still checks those two properties first, and every property name is unchanged.
 3. Done. The 10-minute trigger picks up the new code by itself. You don't need to run `setup` again.
 
-**No new permissions.** `appsscript.json` is unchanged, and the new step only uses read-only Gmail access, which you already granted. Google only asks for approval again when a script's permissions change, so you won't see the "Google hasn't verified this app" screen again.
+**No new permissions.** `appsscript.json` is unchanged. Reading your Sent mail uses the read-only Gmail access you already granted (`gmail.readonly` covers every label, including Sent), and the change check uses only the script's own storage. Google only asks for approval again when a script's permissions change, so you won't see the "Google hasn't verified this app" screen again.
+
+**What you'll see in the logs:** most runs now log `Memento: nothing to send; server not contacted.` That's the point. **runOnce** still sends everything straight away, for testing.
+
+**Optional:** to change how often new email is sent, add the script property `EMAIL_MIN_GAP_MIN` (minutes, default `30`; `0` sends on every run).
 
 ## Good to know
 - **First run:** it only looks at the last 24 hours of email, so there's no flood of old mail.

@@ -26,7 +26,6 @@ const ago = (iso: string | null) => {
 
 type Dev = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
 type A = {
-  configured: boolean;
   devices: Dev[];
   /** Owner only (null for Naomi). Empty list = use partnerDefault. */
   partnerNames: string[] | null;
@@ -173,6 +172,8 @@ function AndroidSection({ a }: { a: A }) {
   const [devices, setDevices] = useState(a.devices);
   const [names, setNames] = useState((a.partnerNames ?? []).join(", "));
   const [busy, setBusy] = useState(false);
+  // If Chrome doesn't hand the link to the app by itself, a second tap does (fresh user gesture).
+  const [pendingLink, setPendingLink] = useState<string | null>(null);
   const toast = useToast();
   const router = useRouter();
 
@@ -182,7 +183,9 @@ function AndroidSection({ a }: { a: A }) {
       const r = await api<{ device: Dev; intentLink: string; deepLink: string }>("/api/devices", { method: "POST", json: { name: "Pixel" } });
       setDevices((d) => [{ ...r.device, createdAt: String(r.device.createdAt), lastUsedAt: null, revokedAt: null }, ...d]);
       // Hand the token straight to the app; it is never shown on screen.
-      location.href = /Android/i.test(navigator.userAgent) ? r.intentLink : r.deepLink;
+      const link = /Android/i.test(navigator.userAgent) ? r.intentLink : r.deepLink;
+      setPendingLink(link);
+      location.href = link;
     } catch (e) {
       toast(e instanceof Error ? e.message : "Couldn't connect");
     } finally {
@@ -209,7 +212,12 @@ function AndroidSection({ a }: { a: A }) {
       <button className="btn primary" onClick={connect} disabled={busy}>
         Connect Android app
       </button>
-      {!a.configured && <p className="muted small">Open this page inside the Memento app on your phone, then tap Connect.</p>}
+      {pendingLink && (
+        <button className="btn" style={{ marginTop: 8 }} onClick={() => (location.href = pendingLink)}>
+          Didn&apos;t switch? Open the Memento app
+        </button>
+      )}
+      <p className="muted small">Do this on the phone, with the Memento Android app installed. Each tap makes a new connection; disconnect old ones below.</p>
       {devices.length > 0 && (
         <div className="list" style={{ marginTop: 10 }}>
           {devices.map((d) => (

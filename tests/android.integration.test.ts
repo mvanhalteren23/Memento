@@ -63,7 +63,7 @@ describe.skipIf(!url)("android (database)", async () => {
       expect(row.tokenHash).toBe(hashDeviceToken(token));
       expect(JSON.stringify(row)).not.toContain(token);
       const me = await meGET(req("/api/android/me", token));
-      expect(await me.json()).toEqual({ name: "Matt", role: "owner", canSendMessages: true });
+      expect(await me.json()).toEqual({ name: "Matt", role: "owner", canSendMessages: true, partnerNames: ["Naomi"] });
       expect((await prisma.device.findUniqueOrThrow({ where: { id: device.id } })).lastUsedAt).not.toBeNull();
 
       await revokeDevice(matt, device.id);

@@ -1,5 +1,4 @@
 import { signOut } from "@/auth";
-import { androidPackage } from "@/lib/android/assetlinks";
 import { listDevices } from "@/lib/devices";
 import { pageData } from "@/lib/page-data";
 import { namesForPartner } from "@/lib/suggest/messages-ingest";
@@ -33,7 +32,6 @@ export default async function SettingsPage() {
         }
         projects={projects}
         android={{
-          configured: !!androidPackage(),
           devices: devices.map((d) => ({
             id: d.id,
             name: d.name,

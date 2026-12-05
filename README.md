@@ -2,7 +2,11 @@
 
 A personal capture-and-to-do app. You get a thought out of your head in one action, and the app brings it back when it matters: a drafted Today list each morning, timed reminders, and resurfaced ideas.
 
-**Phase 1** (this version) includes quick add, voice and share capture, AI sorting, Today with a breakfast review, the Inbox, a shared Home list, the Idea Vault, and push reminders. It's an installable PWA.
+**Phase 1** includes quick add, voice and share capture, AI sorting, Today with a breakfast review, the Inbox, a shared Home list, the Idea Vault, and push reminders. It's an installable PWA.
+
+**Google sync** adds Gmail and Calendar through a small Apps Script, and "Looks done?" suggestions when you reply to an email to-do.
+
+**Android app** (`android/`) wraps the web app for the Pixel and adds one-tap voice capture (Quick Settings tile, home-screen widget, Pixel Quick Tap) and, on Matt's phone only, tasks from Messages and WhatsApp texts. See [Android app](#7-android-app-pixel).
 
 Stack: Next.js 15 (App Router, TypeScript) on Vercel Hobby, Neon Postgres with Prisma, Auth.js (Google), the Anthropic API, Web Push, and Upstash QStash.
 
@@ -28,6 +32,30 @@ Vercel Hobby cron runs at most once a day and fires anywhere within the hour. Ve
 So each reminder is a single **Upstash QStash** message, delayed until `remindAt` and delivered to `/api/qstash/remind`. That route checks the QStash signature (`QSTASH_CURRENT_SIGNING_KEY` / `QSTASH_NEXT_SIGNING_KEY`) and ignores stale or duplicate deliveries.
 - QStash's free tier allows a delay of at most 7 days, so reminders are queued only once they're within 48 hours. The daily job tops up the queue.
 - Editing, snoozing or completing an item cancels and re-queues its message.
+
+### Saving database hours (Neon Free)
+
+Neon's Free plan gives 100 compute-hours a month, and the database sleeps after 5 idle minutes. Every request that touches the database wakes it for at least those 5 minutes, so the rule is: **only wake it when there's real work**.
+
+- **Apps Script** (runs every 10 minutes): looks at Gmail and Calendar on Google's side first, and calls Memento only when something needs sending:
+  - new Primary email, at most every 30 minutes (script property `EMAIL_MIN_GAP_MIN`, `0` = every run)
+  - a reply in a tracked email thread ("Looks done?")
+  - calendar: read from Google at most hourly, sent only if the events changed, and at least every 6 hours
+  - calendar write (the "Memento" calendar): at most hourly, only in a run that is calling Memento anyway, or after 6 hours
+  - once one call is made, everything else that's due goes in the same run (the database is awake anyway)
+- **Server:** the script and device tokens are checked *before* any database query, so bad or missing tokens never wake it. `/api/health` and `/.well-known/assetlinks.json` never touch the database.
+- **Android app:** captures send right away (you're using it). Texts are batched: Naomi's after about 2 minutes, everyone else's after about 20. The widget refreshes from any capture or text upload for free; its own background refresh runs at most every 30 minutes and only when the screen is on, between 6 a.m. and 10 p.m., with the widget on the home screen.
+
+**Expected awake time from the Apps Script** (each wake ≈ 5–6 minutes):
+
+| | Wakes per day | Awake per day | Per month |
+|---|---|---|---|
+| Before this change (every 10 min, always) | 144 | ~13 h | ~400 h |
+| Quiet day (a handful of emails) | ~10 | ~1 h | ~30 h |
+| Busy weekday (mail all day) | ~25 | ~2.3 h | ~70 h if every day were like this |
+| Worst case (new mail every 30 min, day and night) | ~56 | ~5 h | ~150 h |
+
+On top of that come your own use of the app, timed reminders (each one wakes it briefly) and the daily job. Neon counts compute-hours as hours awake × compute size, so if the compute runs at Neon's 0.25 CU minimum, each awake hour costs a quarter of a compute-hour. Raise `EMAIL_MIN_GAP_MIN` to 60 if you get close to the limit.
 
 ### Time zone note: B.C. no longer changes clocks
 
@@ -97,6 +125,57 @@ When you **reply** in the Gmail thread an open email to-do came from, Memento ma
 
 Email-based tasks never go straight into the Inbox. They wait under **Inbox → Suggested** until you Accept, Edit or Dismiss them. A dismissed suggestion never comes back.
 
+### 7. Android app (Pixel)
+
+The Android app is the same Memento web app, opened full-screen through Chrome (a "Trusted Web Activity"), plus a few things only an app can do:
+- **Instant capture**: a Quick Settings tile, a home-screen widget (mic button + what's first on Today), and a "Memento Capture" icon for Pixel Quick Tap. It starts listening right away; you can type instead, and you can Share text to it. Captures made offline wait on the phone and send later.
+- **Tasks from texts** (Matt's phone only, off until you turn it on): reads new one-on-one Google Messages and WhatsApp chats from their notifications. Texts from Naomi go straight into your Inbox (a texted list becomes separate items, tagged "from Naomi"). Real asks from anyone else go to **Suggested**, like email. Group chats, your own messages, codes, bank alerts and short-code senders are never sent.
+
+**Vercel (once):** set `ANDROID_PACKAGE_NAME` = `io.github.mvanhalteren23.memento` and `ANDROID_CERT_SHA256` = the fingerprint shown on the GitHub Release you install, then redeploy. Until then the app still works, with a thin address bar at the top.
+
+#### Install on the phone (about 5 minutes)
+1. On the Pixel, open Chrome and go to **github.com/mvanhalteren23/memento/releases**. Open the newest **Memento Android** release and tap the `.apk` file under **Assets**.
+2. Tap **Download**, then **Open**. If Android says Chrome isn't allowed to install apps, tap **Settings**, turn on **Allow from this source**, go back and tap **Install**. If Play Protect warns about an unknown app, tap **More details → Install anyway**.
+3. Open **Memento** from your apps. It's the same site, so you're probably already signed in. If not, sign in with Google.
+4. If you installed Memento from Chrome before (the home-screen web app), long-press that old icon and **Uninstall** it, so you don't get two icons or double notifications.
+5. In Memento, go to **Settings → Turn on notifications**, allow them, then tap **Send a test**. Reminders still have **Done** and **Snooze 1h** buttons, and they work from the notification.
+6. Still in **Settings**, under **Android app**, tap **Connect Android app**. The phone switches to a screen that says **Connected as Matt**. (If nothing happens, tap **Didn't switch? Open the Memento app**.) The phone is now listed under Android app, where you can **Disconnect** it any time.
+7. Add the quick-capture shortcuts you want:
+   - **Quick Settings tile:** swipe down twice, tap the pencil, drag **Memento** up into your tiles.
+   - **Widget:** long-press the home screen → **Widgets** → **Memento**.
+   - **Quick Tap:** Android **Settings → System → Gestures → Quick Tap → Open app → Memento Capture**. Double-tap the back of the phone to capture.
+8. **Texts (Matt only):** on the "Connected" screen tap **Set up message reading** (or long-press the Memento icon → **Phone settings**). Read the explanation, tap **Turn on**, then **Allow notification access** and switch Memento on.
+   - If Android says it's a **restricted setting**: open **Settings → Apps → Memento**, tap **⋮** (top right) → **Allow restricted settings**, then try again. Android does this for apps not installed from the Play Store.
+   - You can switch off Google Messages, WhatsApp or WhatsApp Business separately, or turn reading off entirely.
+9. **Which contact is Naomi:** in Memento's web **Settings → Texts from Naomi**, list the names she appears under in your Messages / WhatsApp contacts (for example `Naomi, Wife`). Empty means her Memento name. Emoji are ignored.
+
+**Updating:** install the newer APK from Releases the same way; it installs over the old one. If Android says the app "conflicts with an existing package", the signing key changed (see below): uninstall Memento first, install, and tap **Connect Android app** again.
+
+#### Amazfit Balance (Zepp)
+Reminders now come from the **Memento** app rather than Chrome, so tell Zepp to pass them on:
+1. Open **Zepp → Profile** (bottom right) → **Amazfit Balance** → **Notifications** (on some versions **App alerts** or **Notifications and reminders**), and make sure app alerts are on.
+2. Open the app list (**Manage apps**), find **Memento** and switch it on.
+3. If nothing arrives: in Android **Settings → Notifications → Device & app notifications**, check **Zepp** has access, and in **Settings → Apps → Zepp → App battery usage** choose **Unrestricted**.
+4. Test it: Memento **Settings → Send a test**. The watch should buzz.
+
+#### Release signing key (one time, on the Mac)
+Without these secrets, GitHub builds a **debug-signed** APK (named `…-DEBUG-SIGNED.apk`). It works fine on your phone, but if the debug key changes (GitHub forgets it after 7 days without a build), the next update must be installed fresh. A release key fixes that.
+1. In Terminal (needs Java; if it says "Unable to locate a Java Runtime", run `brew install --cask temurin` first):
+   ```bash
+   keytool -genkeypair -v -keystore memento-release.jks -alias memento -keyalg RSA -keysize 4096 -validity 10000
+   ```
+   Choose a strong password. The name questions can be anything.
+2. Save `memento-release.jks` and the password in your password manager. If you lose them, updates need an uninstall and reinstall.
+3. Copy the key as text: `base64 -i memento-release.jks | pbcopy`
+4. On GitHub: the repo → **Settings → Secrets and variables → Actions → New repository secret**. Add four secrets:
+   - `MEMENTO_KEYSTORE_BASE64`: paste (from step 3)
+   - `MEMENTO_KEYSTORE_PASSWORD`: the password
+   - `MEMENTO_KEY_ALIAS`: `memento`
+   - `MEMENTO_KEY_PASSWORD`: the key password (the same one, if you just pressed Enter when asked)
+5. Run the build: **Actions → Android → Run workflow**. The new release says **Release-signed**.
+6. Copy that release's certificate SHA-256 into Vercel's `ANDROID_CERT_SHA256` and redeploy.
+7. On the phone, uninstall the debug-signed Memento once, install the release one, and tap **Connect Android app** again. From then on, updates install over each other.
+
 ---
 
 ## Environment variables
@@ -118,6 +197,8 @@ Email-based tasks never go straight into the Inbox. They wait under **Inbox → 
 | `QSTASH_CURRENT_SIGNING_KEY` / `QSTASH_NEXT_SIGNING_KEY` | yes | Verify QStash webhooks |
 | `GOOGLE_SCRIPT_TOKEN` | for Gmail/Calendar | Bearer token for the Apps Script (`openssl rand -base64 32`); maps to the owner only |
 | `CRON_SECRET` | yes | Protects `/api/cron/daily` (`openssl rand -hex 32`) |
+| `ANDROID_PACKAGE_NAME` | for the Android app | `io.github.mvanhalteren23.memento`. Served in `/.well-known/assetlinks.json` and used by "Connect Android app" |
+| `ANDROID_CERT_SHA256` | for the Android app | The APK's signing-certificate SHA-256, `AB:CD:…` (comma-separate several). Shown on each GitHub Release and in the Actions run summary. Not a secret |
 | `APP_URL` | no | Public URL for QStash callbacks; defaults to the Vercel production domain |
 
 ## Adding or removing a person
@@ -161,10 +242,14 @@ CI (`.github/workflows/ci.yml`) starts Postgres, applies migrations, then runs t
 - `public/sw.js`: offline shell, push display, and the Done / Snooze 1h notification actions.
 - `src/lib/suggest/`: email extraction (email text is treated as untrusted), calendar busy-time and meeting prep, the calendar outbox, ingest, and accept/dismiss.
 - `apps-script/`: the Google Apps Script (`Code.gs`, `appsscript.json`) and its setup guide.
+- `src/lib/devices.ts`: linked Android phones (hashed tokens, revoke).
+- `src/lib/suggest/message.ts`, `messages-ingest.ts`: texts from the phone (Naomi → Inbox, others → Suggested).
+- `src/lib/android/`: the widget's focus item and `assetlinks.json`.
+- `android/`: the Android app (Kotlin). `.github/workflows/android.yml` builds it and publishes the APK.
 
 ## Roadmap (deferred, not built)
 
-- **Native Android app:** read Messages and WhatsApp notifications from chats you choose (group chats off by default) and send them to the Suggested pile. It can't suggest closing tasks, because outgoing messages aren't visible to it.
+- Zepp watch mini-app, and Gemini / Claude capture connectors.
 
 ## Five-minute trial checklist (Pixel)
 
