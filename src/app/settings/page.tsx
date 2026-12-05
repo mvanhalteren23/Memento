@@ -1,5 +1,7 @@
 import { signOut } from "@/auth";
+import { listDevices } from "@/lib/devices";
 import { pageData } from "@/lib/page-data";
+import { namesForPartner } from "@/lib/suggest/messages-ingest";
 import { requireUser } from "@/lib/session";
 import { SettingsClient } from "./settings-client";
 
@@ -7,7 +9,11 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const { projects } = await pageData(user.id);
+  const [{ projects }, devices, partner] = await Promise.all([
+    pageData(user.id),
+    listDevices(user.id),
+    user.role === "owner" ? namesForPartner(user) : Promise.resolve(null),
+  ]);
   return (
     <main>
       <h1>Settings</h1>
@@ -25,6 +31,18 @@ export default async function SettingsPage() {
             : null
         }
         projects={projects}
+        android={{
+          devices: devices.map((d) => ({
+            id: d.id,
+            name: d.name,
+            createdAt: d.createdAt.toISOString(),
+            lastUsedAt: d.lastUsedAt?.toISOString() ?? null,
+            revokedAt: d.revokedAt?.toISOString() ?? null,
+          })),
+          partnerNames: user.role === "owner" ? user.partnerContactNames : null,
+          partnerDefault: partner?.label ?? null,
+          messagesSyncedAt: user.messagesSyncedAt?.toISOString() ?? null,
+        }}
       />
       <form
         action={async () => {

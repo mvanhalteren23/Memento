@@ -7,7 +7,19 @@ import { whenLabel } from "@/components/format";
 import type { UIItem } from "@/components/types";
 
 /** Breakfast review: keep / swap / drop each pick, add from inbox, save. Under a minute. */
-export function ReviewClient({ today, inbox, meId, suggestions = 0 }: { today: UIItem[]; inbox: UIItem[]; meId: string; suggestions?: number }) {
+export function ReviewClient({
+  today,
+  inbox,
+  meId,
+  suggestions = 0,
+  looksDone = 0,
+}: {
+  today: UIItem[];
+  inbox: UIItem[];
+  meId: string;
+  suggestions?: number;
+  looksDone?: number;
+}) {
   const [list, setList] = useState<UIItem[]>(today);
   const [drawer, setDrawer] = useState<{ replace?: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -37,7 +49,8 @@ export function ReviewClient({ today, inbox, meId, suggestions = 0 }: { today: U
       <h1>Your list for today</h1>
       {suggestions > 0 && (
         <Link href="/inbox" className="banner" style={{ display: "block", textDecoration: "none" }}>
-          {suggestions} suggestion{suggestions === 1 ? "" : "s"} waiting from email and calendar →
+          {suggestions} suggestion{suggestions === 1 ? "" : "s"} waiting
+          {looksDone > 0 ? ` (${looksDone} look${looksDone === 1 ? "s" : ""} done)` : ""} →
         </Link>
       )}
       <div className="list">

@@ -27,6 +27,12 @@ function itemData(d: ItemDraft) {
   };
 }
 
+/** "from Naomi": set by the message ingest in the capture's context, copied onto every item it becomes. */
+function fromNameOf(context: unknown): string | null {
+  const v = context && typeof context === "object" ? (context as Record<string, unknown>).fromName : null;
+  return typeof v === "string" && v.trim() ? v.trim().slice(0, 60) : null;
+}
+
 export const prismaCaptureRepo: CaptureRepo = {
   async findByClientId(clientId) {
     const c = await prisma.capture.findUnique({ where: { clientId } });
@@ -55,6 +61,7 @@ export const prismaCaptureRepo: CaptureRepo = {
               assigneeId: input.forUserId ?? null,
               visibility: input.shared ? "shared_home" : "private",
               area: input.shared ? "home" : placeholder.area,
+              fromName: fromNameOf(input.context),
             },
           },
         },
@@ -83,6 +90,7 @@ export const prismaCaptureRepo: CaptureRepo = {
         ownerId: cap.userId,
         assigneeId: cap.forUserId,
         visibility: cap.shared ? ("shared_home" as const) : ("private" as const),
+        fromName: fromNameOf(cap.context),
       };
       const ids: string[] = [];
       const [first, ...rest] = drafts;
