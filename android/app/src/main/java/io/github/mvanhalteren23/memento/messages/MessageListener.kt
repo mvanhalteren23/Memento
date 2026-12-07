@@ -22,6 +22,34 @@ class MessageListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (sbn != null) {
+            val pkg = sbn.packageName ?: ""
+            val extras = sbn.notification?.extras
+            val rawTitle = extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+            val rawText = (extras?.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)
+                ?: extras?.getCharSequence(android.app.Notification.EXTRA_TEXT))?.toString()?.trim() ?: ""
+            val lower = rawText.lowercase()
+            val isPrefix = lower.startsWith("#memento") || lower.startsWith("memento:") || lower.startsWith("todo:") || lower.startsWith("idea:")
+            val isZepp = (pkg == "com.huami.watch.hmwatchmanager" || pkg == "com.xiaomi.hm.health") &&
+                rawText.isNotEmpty() && !lower.contains("connected") && !lower.contains("sync") && !lower.contains("battery")
+            if (isPrefix || isZepp) {
+                val clean = if (isPrefix) rawText.substringAfter(":").removePrefix("#memento").trim() else if (rawTitle.isNotEmpty() && !rawTitle.equals("Zepp", true)) "$rawTitle: $rawText" else rawText
+                if (clean.isNotEmpty()) {
+                    io.github.mvanhalteren23.memento.Sync.queueCapture(
+                        this,
+                        io.github.mvanhalteren23.memento.Payloads.PendingCapture(
+                            java.util.UUID.randomUUID().toString(),
+                            clean,
+                            "amazfit_zepp_flow",
+                            System.currentTimeMillis()
+                        )
+                    )
+                    io.github.mvanhalteren23.memento.Work.flushCaptures(this)
+                    if (isZepp) runCatching { cancelNotification(sbn.key) }
+                    return
+                }
+            }
+        }
         sbn ?: return
         if (sbn.packageName !in MessageRules.APPS) return
         val prefs = Prefs(this)
