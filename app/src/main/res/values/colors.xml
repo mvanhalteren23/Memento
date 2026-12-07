@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#FFF6F3EE</color>
+    <color name="paper_card">#FFEDE8DF</color>
+    <color name="ink">#FF1F2A26</color>
+    <color name="ink_muted">#FF6B746F</color>
+    <color name="brand">#FF2F6B5A</color>
+    <color name="brand_soft">#FFDCE8E3</color>
+    <color name="warning_bg">#FFFDF3E7</color>
+    <color name="warning_ink">#FF8A4B08</color>
+</resources>
