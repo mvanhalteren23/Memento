@@ -1,0 +1,4 @@
+# Only the top-level Android project (not src/lib/android).
+/android
+
+/amazfit-balance-zepp-app

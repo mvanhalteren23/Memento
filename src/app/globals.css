@@ -106,6 +106,7 @@ button { cursor: pointer; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { min-height: 44px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; }
 .chip.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+.today-btn { flex: none; margin-left: 8px; padding: 0 12px; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .field { display: block; margin: 12px 0; }
 .field > span { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .input { width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); }
@@ -140,3 +141,6 @@ button { cursor: pointer; }
 .sugg .why { font-size: 14px; color: var(--muted); }
 .sugg .chips { margin-top: 6px; }
 .count { display: inline-block; min-width: 22px; padding: 0 7px; margin-left: 6px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 12px; text-align: center; letter-spacing: 0; }
+.sugg.close { border-style: dashed; }
+.sugg.close .from { color: var(--accent); font-weight: 600; }
+.tag.hint { background: transparent; border: 1px dashed var(--accent); color: var(--accent); }

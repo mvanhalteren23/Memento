@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Memento" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/brand</item>
+        <item name="android:colorAccent">#7FC4AE</item>
+    </style>
+    <style name="Theme.Memento.Dialog" parent="@android:style/Theme.Material.Dialog.NoActionBar">
+        <item name="android:colorAccent">#7FC4AE</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+    </style>
+</resources>

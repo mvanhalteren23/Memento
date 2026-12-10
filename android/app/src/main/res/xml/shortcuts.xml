@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_mic"
+        android:shortcutId="capture"
+        android:shortcutShortLabel="@string/shortcut_capture">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.mvanhalteren23.memento.CaptureActivity"
+            android:targetPackage="io.github.mvanhalteren23.memento" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_settings"
+        android:shortcutId="phone-settings"
+        android:shortcutShortLabel="@string/shortcut_settings">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.mvanhalteren23.memento.ui.PhoneSettingsActivity"
+            android:targetPackage="io.github.mvanhalteren23.memento" />
+    </shortcut>
+</shortcuts>

@@ -47,11 +47,20 @@ enum Source {
   gemini
   email
   calendar
+  /// Android app: a chat message (Google Messages / WhatsApp) from Naomi, straight to Matt's Inbox.
+  message
 }
 
 enum SuggestionSource {
   email
   calendar
+  /// Android app: a one-on-one chat message from someone other than Naomi.
+  message
+}
+
+enum SuggestionType {
+  new_item
+  close_item
 }
 
 enum SuggestionStatus {
@@ -80,6 +89,9 @@ model User {
   emailSyncedAt       DateTime?
   calendarSyncedAt    DateTime?
   outboxSyncedAt      DateTime?
+  /// Android message ingest (owner only): sender names that count as Naomi. Empty = the partner's name.
+  partnerContactNames String[] @default([])
+  messagesSyncedAt    DateTime?
   createdAt         DateTime @default(now())
 
   captures Capture[]
@@ -93,6 +105,7 @@ model User {
   suggestions    Suggestion[]
   calendarEvents CalendarEvent[]
   ingestedRefs   IngestedRef[]
+  devices        Device[]
 }
 
 /// The raw input. Never edited after it is saved.
@@ -147,6 +160,11 @@ model Item {
   captureId      String
   capture        Capture    @relation(fields: [captureId], references: [id])
   lastSurfacedAt DateTime?
+  /// For items accepted from an email suggestion: the Gmail thread and message they came from.
+  sourceThreadId  String?
+  sourceMessageId String?
+  /// "from Naomi": the person whose text message became this item.
+  fromName        String?
   createdAt      DateTime   @default(now())
   updatedAt      DateTime   @updatedAt
   doneAt         DateTime?
@@ -157,6 +175,7 @@ model Item {
   @@index([assigneeId, status])
   @@index([visibility, status])
   @@index([remindAt])
+  @@index([ownerId, sourceThreadId])
 }
 
 model Project {
@@ -202,7 +221,10 @@ model Suggestion {
   userId    String
   user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   source    SuggestionSource
+  /// new_item: propose a to-do. close_item: propose marking itemId done (Matt replied in the thread).
+  type      SuggestionType   @default(new_item)
   /// Gmail message id or calendar event id, plus "#n" when one email yields several suggestions.
+  /// For close_item: "close:<itemId>:<sent message id>".
   sourceRef String
   threadId  String?
   title     String
@@ -216,12 +238,29 @@ model Suggestion {
   subject   String?
   reason    String
   status    SuggestionStatus @default(pending)
+  /// new_item: the item created on accept. close_item: the item it proposes to close.
   itemId    String?
   createdAt DateTime         @default(now())
   decidedAt DateTime?
 
   @@unique([userId, source, sourceRef])
   @@index([userId, status])
+  @@index([itemId, type, status])
+}
+
+/// A linked Android phone. Only the SHA-256 of its token is stored; the token itself lives
+/// in the phone's encrypted storage. Revoked devices are kept so the list shows them.
+model Device {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId])
 }
 
 /// Every email / calendar event the AI has already looked at (with or without a suggestion),

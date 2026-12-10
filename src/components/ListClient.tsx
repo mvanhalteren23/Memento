@@ -16,6 +16,7 @@ export function ListClient({
   projects,
   groupByKind = false,
   showKind = false,
+  todayButton = false,
   empty,
 }: {
   items: UIItem[];
@@ -24,6 +25,8 @@ export function ListClient({
   projects: ProjectRef[];
   groupByKind?: boolean;
   showKind?: boolean;
+  /** Show a one-tap "Today" button on to-dos and follow-ups, for quick sorting. */
+  todayButton?: boolean;
   empty: string;
 }) {
   const [list, setList] = useState(items);
@@ -40,6 +43,21 @@ export function ListClient({
     router.refresh();
   }
 
+  async function toToday(i: UIItem) {
+    buzz(20);
+    setList((l) => l.filter((x) => x.id !== i.id));
+    try {
+      await api(`/api/items/${i.id}`, { method: "PATCH", json: { status: "today" } });
+      toast("Added to Today");
+    } catch {
+      setList((l) => (l.some((x) => x.id === i.id) ? l : [...l, i]));
+      toast("Couldn't add to Today. Try again.");
+    }
+    router.refresh();
+  }
+
+  const canToday = (i: UIItem) => todayButton && i.status !== "today" && (i.kind === "todo" || i.kind === "followup");
+
   const groups: [string, UIItem[]][] = groupByKind
     ? (["followup", "todo", "idea", "note"] as const).map((k) => [KIND_LABEL[k] + "s", list.filter((i) => i.kind === k)] as [string, UIItem[]]).filter(([, l]) => l.length)
     : [["", list]];
@@ -52,7 +70,21 @@ export function ListClient({
           {label && <h2>{label}</h2>}
           <div className="list">
             {l.map((i) => (
-              <ItemRow key={i.id} item={i} meId={meId} onOpen={setOpen} onDone={done} showKind={showKind} />
+              <ItemRow
+                key={i.id}
+                item={i}
+                meId={meId}
+                onOpen={setOpen}
+                onDone={done}
+                showKind={showKind}
+                right={
+                  canToday(i) ? (
+                    <button className="chip today-btn" aria-label={`Add "${i.title}" to Today`} onClick={() => toToday(i)}>
+                      + Today
+                    </button>
+                  ) : undefined
+                }
+              />
             ))}
           </div>
         </section>

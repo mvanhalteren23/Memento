@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Memento</string>
+    <string name="capture_label">Memento Capture</string>
+    <string name="phone_settings_label">Memento phone settings</string>
+    <string name="tile_label">Memento</string>
+    <string name="widget_label">Memento</string>
+    <string name="widget_description">Capture with one tap and see what\'s first on Today</string>
+    <string name="listener_label">Memento: tasks from your texts</string>
+    <string name="capture_title">What\'s on your mind?</string>
+    <string name="capture_hint">Type it, or tap Speak</string>
+    <string name="capture_prompt">What should Memento remember?</string>
+    <string name="capture_speak">Speak</string>
+    <string name="capture_save">Save</string>
+    <string name="capture_saved">Saved to Memento</string>
+    <string name="capture_saved_unlinked">Saved on this phone. Connect it in Memento → Settings to send.</string>
+    <string name="capture_no_speech">Voice input isn\'t available. Type instead.</string>
+    <string name="shortcut_capture">Capture</string>
+    <string name="shortcut_settings">Phone settings</string>
+</resources>

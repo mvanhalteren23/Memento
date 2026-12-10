@@ -11,6 +11,8 @@ const Patch = z
     // Google sync switches: owner only.
     emailSyncEnabled: z.boolean(),
     calendarSyncEnabled: z.boolean(),
+    // Names Naomi shows up under in Messages / WhatsApp: owner only.
+    partnerContactNames: z.array(z.string().trim().min(1).max(60)).max(10),
   })
   .partial();
 
@@ -23,7 +25,8 @@ export const PATCH = route(async (req: Request) => {
   const user = await apiUser();
   const parsed = Patch.safeParse(await req.json().catch(() => null));
   if (!parsed.success) throw new HttpError(400, "Bad settings");
-  if (user.role !== "owner" && (parsed.data.emailSyncEnabled !== undefined || parsed.data.calendarSyncEnabled !== undefined)) {
+  const ownerOnly = [parsed.data.emailSyncEnabled, parsed.data.calendarSyncEnabled, parsed.data.partnerContactNames];
+  if (user.role !== "owner" && ownerOnly.some((v) => v !== undefined)) {
     throw new HttpError(403, "Owner only");
   }
   return Response.json({ user: await prisma.user.update({ where: { id: user.id }, data: parsed.data }) });

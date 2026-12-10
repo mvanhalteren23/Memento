@@ -6,7 +6,7 @@
  */
 import { ItemDraft, normalizeSortItems, placeholderDraft } from "./sort";
 
-export type Source = "phone" | "voice" | "share" | "watch" | "claude" | "gemini";
+export type Source = "phone" | "voice" | "share" | "watch" | "claude" | "gemini" | "message";
 
 export type CaptureInput = {
   userId: string;

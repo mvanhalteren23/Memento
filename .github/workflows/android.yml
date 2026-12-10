@@ -1,0 +1,261 @@
+name: Android
+
+# Builds the Memento Android app (android/) and attaches the APK to a GitHub Release.
+# Release-signed when the four MEMENTO_* signing secrets exist (see android/README.md);
+# otherwise debug-signed and named "...-DEBUG-SIGNED.apk".
+on:
+  # Weekly: touch the debug-key cache so GitHub doesn't evict it (caches unused for 7 days are dropped).
+  schedule:
+    - cron: "17 9 * * 1"
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the GitHub Release
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Scheduled: only reads the debug-key cache so it isn't evicted. (Caches are per branch; the
+  # default branch's cache is shared with every branch, so this matters once merged to main.)
+  keep-debug-key:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/memento-debug/debug.keystore
+          key: memento-android-ci-debug-keystore-v2
+
+  apk:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      apk_name: ${{ steps.out.outputs.apk_name }}
+      cert: ${{ steps.out.outputs.cert }}
+      mode: ${{ steps.sign.outputs.mode }}
+    defaults:
+      run:
+        working-directory: android
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      VERSION_NAME: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Android SDK packages
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+
+      - name: Signing key (release if the secrets are set)
+        id: sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MEMENTO_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.MEMENTO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MEMENTO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MEMENTO_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/memento-release.jks"
+            echo "MEMENTO_KEYSTORE_PATH=$RUNNER_TEMP/memento-release.jks" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "Signing: release key from secrets"
+          else
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "Signing: no release secrets, building a DEBUG-signed APK"
+          fi
+
+      # Without release secrets, keep ONE debug key for every build (so updates install over each
+      # other and ANDROID_CERT_SHA256 stays valid). It lives in the Actions cache; the weekly
+      # schedule keeps the cache from expiring. Made once with keytool if the cache is empty.
+      - name: Restore the debug key
+        id: debugkey
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/memento-debug/debug.keystore
+          key: memento-android-ci-debug-keystore-v2
+
+      - name: Create the debug key (first build only)
+        if: steps.debugkey.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/memento-debug"
+          keytool -genkeypair -noprompt -keystore "$RUNNER_TEMP/memento-debug/debug.keystore" -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          echo "::warning::Made a NEW debug signing key. Debug builds now have a new SHA-256: uninstall the old app once and update ANDROID_CERT_SHA256."
+
+      - name: Use the debug key
+        run: echo "MEMENTO_DEBUG_KEYSTORE=$RUNNER_TEMP/memento-debug/debug.keystore" >> "$GITHUB_ENV"
+
+      - name: Unit tests and Robolectric launch smoke tests
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: android/app/build/reports/tests/
+
+      - name: Build APK
+        env:
+          MEMENTO_KEYSTORE_PASSWORD: ${{ secrets.MEMENTO_KEYSTORE_PASSWORD }}
+          MEMENTO_KEY_ALIAS: ${{ secrets.MEMENTO_KEY_ALIAS }}
+          MEMENTO_KEY_PASSWORD: ${{ secrets.MEMENTO_KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.sign.outputs.mode }}" = "release" ]; then
+            ./gradlew --no-daemon assembleRelease
+            SRC=app/build/outputs/apk/release/app-release.apk
+            OUT="memento-$VERSION_NAME-release.apk"
+          else
+            ./gradlew --no-daemon assembleDebug
+            SRC=app/build/outputs/apk/debug/app-debug.apk
+            OUT="memento-$VERSION_NAME-DEBUG-SIGNED.apk"
+          fi
+          mkdir -p dist && cp "$SRC" "dist/$OUT"
+          echo "APK_NAME=$OUT" >> "$GITHUB_ENV"
+
+      - name: Signing certificate fingerprint (for ANDROID_CERT_SHA256)
+        id: out
+        run: |
+          FP=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "dist/$APK_NAME" | grep -m1 'SHA-256 digest' | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//')
+          echo "CERT_SHA256=$FP" >> "$GITHUB_ENV"
+          echo "cert=$FP" >> "$GITHUB_OUTPUT"
+          echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $APK_NAME"
+            echo ""
+            echo "Signing: **${{ steps.sign.outputs.mode }}**"
+            echo ""
+            echo "Signing certificate SHA-256 (public; put it in Vercel's \`ANDROID_CERT_SHA256\`):"
+            echo ""
+            echo "\`$FP\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: android/dist/${{ env.APK_NAME }}
+
+
+  # Install the real APK on an Android 16 emulator with Google Play (so Chrome is there, like on
+  # the Pixel), open it from the launcher and fail on a crash. The previous release is opened
+  # first for comparison, then the new APK is installed over it as an update.
+  launch-test:
+    needs: apk
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.apk.outputs.apk_name }}
+          path: apk
+
+      - name: Previous release APK (for comparison)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p old
+          gh release download android-v1.0.1 --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir old || echo "no previous release"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          OUT_DIR: ${{ github.workspace }}/launch-test
+        with:
+          api-level: 36
+          target: google_apis_playstore
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash android/ci/launch-test.sh "apk/${{ needs.apk.outputs.apk_name }}" "$(ls old/*.apk 2>/dev/null | head -1)"
+
+      - name: Summary
+        if: always()
+        run: cat launch-test/summary.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
+      # Also leave the result on the commit, readable without opening the Actions logs.
+      - name: Post the result on the commit
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            cat launch-test/summary.md 2>/dev/null || echo "No launch-test summary (the emulator step failed before the test ran)."
+            for f in launch-test/crash-*.txt launch-test/activity-starts.txt launch-test/twa-lines.txt launch-test/install-*.txt; do
+              [ -s "$f" ] || continue
+              echo ""; echo "<details><summary>$(basename "$f")</summary>"; echo ""; echo '```'; head -80 "$f"; echo '```'; echo "</details>"
+            done
+          } > comment.md
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" -F body=@comment.md > /dev/null
+
+      - name: Logcat and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-test-logcat
+          path: launch-test/
+
+  release:
+    needs: [apk, launch-test]
+    # A crash found by the emulator blocks the release; emulator trouble that isn't a crash
+    # (cancelled/skipped) doesn't.
+    if: always() && github.event_name != 'schedule' && needs.apk.result == 'success' && needs.launch-test.result != 'failure'
+    runs-on: ubuntu-latest
+    env:
+      VERSION_NAME: 1.0.${{ github.run_number }}
+      APK_NAME: ${{ needs.apk.outputs.apk_name }}
+      CERT_SHA256: ${{ needs.apk.outputs.cert }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.apk.outputs.apk_name }}
+          path: dist
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="android-v$VERSION_NAME"
+          PRE=""
+          [ "$GITHUB_REF_NAME" = "${{ github.event.repository.default_branch }}" ] || PRE="--prerelease"
+          if [ "${{ needs.apk.outputs.mode }}" = "release" ]; then
+            SIGN="Release-signed."
+          else
+            SIGN="**Debug-signed** (no release key set up yet; see android/README.md). Fine for your own phone."
+          fi
+          cat > notes.md <<EOF
+          Memento for Android $VERSION_NAME, built from \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}.
+
+          $SIGN
+
+          Signing certificate SHA-256 (for \`ANDROID_CERT_SHA256\`): \`$CERT_SHA256\`
+
+          Opened on an Android 16 emulator (with Chrome) by CI without crashing; see the run's "Emulator launch test" summary.
+
+          Install: on the phone, open this page, tap **$APK_NAME**, then Open. It installs over an earlier version signed with the same key. See android/README.md.
+          EOF
+          gh release create "$TAG" "dist/$APK_NAME" --title "Memento Android $VERSION_NAME" --notes-file notes.md --target "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" $PRE
