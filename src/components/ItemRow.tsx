@@ -58,6 +58,8 @@ export function ItemRow({
           {item.assignee && item.assignee.id !== meId && <span className="tag">for {item.assignee.name}</span>}
           {item.visibility === "shared_home" && item.owner && <span>added by {item.owner.id === meId ? "you" : item.owner.name}</span>}
           {done && item.doneBy && <span>done by {item.doneBy.id === meId ? "you" : item.doneBy.name}</span>}
+          {item.fromName && <span className="tag">from {item.fromName}</span>}
+          {item.closeHint && !done && <span className="tag hint">reply sent — done?</span>}
         </div>
       </div>
       {item.needsCheck && <span className="dot" title="Worth a quick check" aria-label="Worth a quick check" />}

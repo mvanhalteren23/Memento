@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- android-browser-helper writes the TWA splash image to files/twa_splash/splash_image.png and
+     shares it with Chrome through this FileProvider. The root MUST cover that folder: if it
+     doesn't, FileProvider.getUriForFile throws on a background thread and the app crashes on
+     launch (v1.0.1 used "shared/" here). -->
+<paths>
+    <files-path name="twa_splash" path="twa_splash/" />
+</paths>

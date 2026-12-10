@@ -1,0 +1,13 @@
+{
+  "name": "memento-amazfit-balance",
+  "version": "1.1.0",
+  "description": "Memento ADHD Focus Pillar & 1-Tap Voice/Preset Capture for Amazfit Balance (Zepp OS 3.5+)",
+  "type": "module",
+  "scripts": {
+    "build": "zeus build",
+    "preview": "zeus preview"
+  },
+  "dependencies": {
+    "@zeppos/zml": "^0.1.3"
+  }
+}
