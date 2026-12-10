@@ -22,7 +22,7 @@ export default async function InboxPage() {
       <h1>Inbox</h1>
       <Suggestions items={suggestions} />
       {suggestions.length > 0 && <h2>Inbox</h2>}
-      <ListClient items={items} meId={user.id} {...extras} groupByKind empty="Nothing here. Tap + to add something." />
+      <ListClient items={items} meId={user.id} {...extras} groupByKind todayButton empty="Nothing here. Tap + to add something." />
     </main>
   );
 }
