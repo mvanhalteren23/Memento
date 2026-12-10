@@ -2,3 +2,6 @@
 /android
 
 /amazfit-balance-zepp-app
+
+# Reference copies, not part of the web app.
+/archive
