@@ -1,8 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AISLE_LABEL, AISLES } from "@/lib/shopping";
 import { api } from "./api";
 import { fromLocalInput, KIND_LABEL, toLocalInput } from "./format";
-import type { Person, ProjectRef, UIItem } from "./types";
+import type { PlaceUI, Person, ProjectRef, UIItem } from "./types";
+import { currentPosition } from "./geo";
 
 /** Edit sheet: one tap per change. Each change saves immediately. */
 export function ItemSheet({
@@ -22,6 +24,27 @@ export function ItemSheet({
 }) {
   const [it, setIt] = useState(item);
   const [busy, setBusy] = useState(false);
+  const [places, setPlaces] = useState<PlaceUI[] | null>(null);
+  const [placeMsg, setPlaceMsg] = useState<string | null>(null);
+  useEffect(() => {
+    api<{ places: PlaceUI[] }>("/api/places")
+      .then((r) => setPlaces(r.places))
+      .catch(() => setPlaces([]));
+  }, []);
+
+  /** "Set this place?": save where the phone is now under the spoken name, and link this item. */
+  async function saveHere(name: string) {
+    setPlaceMsg("Finding where you are…");
+    try {
+      const pos = await currentPosition();
+      const r = await api<{ place: PlaceUI }>("/api/places", { method: "POST", json: { name, lat: pos.lat, lng: pos.lng } });
+      setPlaces((l) => [...(l ?? []).filter((p) => p.id !== r.place.id), r.place]);
+      await patch({ placeId: r.place.id, placeName: r.place.name });
+      setPlaceMsg(`Saved “${r.place.name}”.`);
+    } catch (e) {
+      setPlaceMsg(e instanceof Error ? e.message : "Couldn't get your location");
+    }
+  }
 
   async function patch(p: Record<string, unknown>, close = false) {
     setBusy(true);
@@ -93,12 +116,64 @@ export function ItemSheet({
             </select>
           </label>
         )}
-        {it.kind === "followup" && (
+        {(it.kind === "followup" || it.kind === "waiting") && (
           <label className="field">
             <span>Person</span>
             <input className="input" defaultValue={it.person ?? ""} onBlur={(e) => e.target.value !== (it.person ?? "") && patch({ person: e.target.value || null })} />
           </label>
         )}
+        {it.shopping && (
+          <>
+            <label className="field">
+              <span>Aisle</span>
+              <select className="input" value={it.aisle ?? "other"} onChange={(e) => patch({ aisle: e.target.value })}>
+                {AISLES.map((a) => (
+                  <option key={a} value={a}>
+                    {AISLE_LABEL[a]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span>Store (optional)</span>
+              <input className="input" defaultValue={it.store ?? ""} placeholder="Any store" onBlur={(e) => e.target.value.trim() !== (it.store ?? "") && patch({ store: e.target.value.trim() || null })} />
+            </label>
+          </>
+        )}
+        <div className="field">
+          <span>Place reminder</span>
+          {places && (
+            <select
+              className="input"
+              value={it.placeId ?? ""}
+              onChange={(e) => patch(e.target.value ? { placeId: e.target.value } : { placeId: null, placeName: null, placeTrigger: null })}
+            >
+              <option value="">{it.placeName && !it.placeId ? `“${it.placeName}” (not saved yet)` : "None"}</option>
+              {places.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {it.placeName && !it.placeId && (
+            <button className="btn" style={{ marginTop: 8 }} onClick={() => saveHere(it.placeName!)} disabled={busy}>
+              I&apos;m at {it.placeName} now: save this place
+            </button>
+          )}
+          {it.placeId && (
+            <div className="chips" style={{ marginTop: 8 }}>
+              <button className={`chip ${it.placeTrigger !== "leave" ? "on" : ""}`} onClick={() => patch({ placeTrigger: "arrive" })}>
+                When I arrive
+              </button>
+              <button className={`chip ${it.placeTrigger === "leave" ? "on" : ""}`} onClick={() => patch({ placeTrigger: "leave" })}>
+                When I leave
+              </button>
+            </div>
+          )}
+          {placeMsg && <p className="muted small">{placeMsg}</p>}
+          {(it.placeId || it.placeName) && <p className="muted small">Place reminders buzz on the phone with the Memento Android app (with location on).</p>}
+        </div>
         <label className="field">
           <span>Remind me at</span>
           <input
