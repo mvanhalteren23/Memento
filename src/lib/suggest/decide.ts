@@ -4,8 +4,9 @@ import { HttpError } from "../http";
 import { syncReminder } from "../reminders";
 import { cleanTitle } from "../sort";
 import { markDone } from "../items";
+import { nudgeAfterFrom } from "../waiting";
 
-export type AcceptEdits = Partial<{ title: string; kind: "todo" | "followup"; person: string | null; dueAt: string | null; remindAt: string | null }>;
+export type AcceptEdits = Partial<{ title: string; kind: "todo" | "followup" | "waiting"; person: string | null; dueAt: string | null; remindAt: string | null }>;
 
 /** Accept (optionally edited): one Capture + one Item, needsCheck false. Idempotent. */
 export async function acceptSuggestion(user: User, id: string, edits: AcceptEdits = {}) {
@@ -24,7 +25,8 @@ export async function acceptSuggestion(user: User, id: string, edits: AcceptEdit
   }
 
   const title = edits.title?.trim() ? cleanTitle(edits.title) : s.title;
-  const kind = edits.kind ?? (s.kind === "followup" ? "followup" : "todo");
+  const kind = edits.kind ?? (s.kind === "followup" || s.kind === "waiting" ? s.kind : "todo");
+  const since = s.since ?? s.createdAt;
   const person = edits.person !== undefined ? edits.person : s.person;
   const dueAt = edits.dueAt !== undefined ? (edits.dueAt ? new Date(edits.dueAt) : null) : s.dueAt;
   const remindAt = edits.remindAt !== undefined ? (edits.remindAt ? new Date(edits.remindAt) : null) : s.remindAt;
@@ -49,14 +51,15 @@ export async function acceptSuggestion(user: User, id: string, edits: AcceptEdit
         title,
         body: s.reason,
         kind,
-        person: kind === "followup" ? person : null,
-        dueAt,
-        remindAt,
+        person: kind === "followup" || kind === "waiting" ? person : null,
+        dueAt: kind === "waiting" ? null : dueAt,
+        remindAt: kind === "waiting" ? null : remindAt,
+        ...(kind === "waiting" ? { personEmail: s.personEmail, waitingSince: since, nudgeAfter: nudgeAfterFrom(since) } : {}),
         needsCheck: false,
         sortConfidence: 1,
         // Keep the Gmail thread so a later reply can suggest closing this item.
         sourceThreadId: s.source === "email" ? s.threadId : null,
-        sourceMessageId: s.source === "email" ? s.sourceRef.split("#")[0] : null,
+        sourceMessageId: s.source === "email" ? s.sourceRef.split("#")[0].replace(/^ask:/, "") : null,
       },
     });
     await tx.suggestion.update({ where: { id }, data: { itemId: item.id } });

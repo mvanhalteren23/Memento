@@ -5,6 +5,7 @@ import { formatDay, formatTime } from "../time";
 import { buildClosePrompt, CLOSE_SCHEMA, CLOSE_SYSTEM, SentIn, TaskForClose } from "../suggest/close";
 import { buildMessagePrompt, MESSAGE_SCHEMA, MESSAGE_SYSTEM, MessageIn } from "../suggest/message";
 import { AI_DRAFT_MODEL, AI_SORT_MODEL } from "../env";
+import { ASKS_SCHEMA, ASKS_SYSTEM, buildAskPrompt, SentAsk } from "../suggest/asks";
 import { structured } from "./client";
 import { DRAFT_SCHEMA, DRAFT_SYSTEM, RERANK_SCHEMA, RERANK_SYSTEM, SORT_SCHEMA, SORT_SYSTEM, sortUser } from "./prompts";
 
@@ -106,4 +107,18 @@ export async function aiExtractMessage(msg: MessageIn, now: Date): Promise<unkno
     maxTokens: 800,
   });
   return out.tasks;
+}
+
+/** Does a sent email ask someone for something Matt now waits on? Raw list; normalizeAsks() cleans it. */
+export async function aiJudgeAsks(sent: SentAsk, now: Date): Promise<unknown> {
+  const { text } = buildAskPrompt(sent, describeNow(now));
+  const out = await structured<{ asks: unknown }>({
+    model: AI_SORT_MODEL(),
+    system: ASKS_SYSTEM,
+    user: text,
+    name: "sent_asks",
+    schema: ASKS_SCHEMA,
+    maxTokens: 400,
+  });
+  return out.asks;
 }

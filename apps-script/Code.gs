@@ -9,12 +9,16 @@
  *  4. Sent replies (read-only): when Matt replies in a Gmail thread that one of his open
  *     email-derived to-dos came from, that reply goes to Memento, which may *suggest*
  *     closing the to-do. Replies in any other thread are never sent.
+ *  5. Waiting on (read-only): mail Matt sends (his own words only, about 2,000 characters,
+ *     attachment *names* only) goes to Memento, which may *suggest* "Waiting on Dave: quote".
+ *     Sent with new email, under the same 30-minute gap. When Dave's reply later arrives in
+ *     the Primary tab, Memento suggests "Dave replied — close?". Still gmail.readonly only.
  *
  * Saving database hours: Memento's database (Neon Free) sleeps after 5 idle minutes and
  * every call from this script wakes it. So each 10-minute run first looks at Gmail and
  * Calendar on Google's side only, and calls Memento only when there is something to send:
- *   - email: new Primary mail (at most every EMAIL_MIN_GAP_MIN minutes, default 30),
- *     or a reply in a tracked thread
+ *   - email: new Primary mail or newly sent mail (at most every EMAIL_MIN_GAP_MIN minutes,
+ *     default 30), or a reply in a tracked thread
  *   - calendar read: checked at most hourly; sent only when the events changed (or every 6 h)
  *   - calendar write: at most hourly, and only in a run that is calling Memento anyway
  *     (or after 6 h)
@@ -47,6 +51,8 @@ var CAL_HEARTBEAT_MS = 6 * HOUR_MS; // ...and post it at least every 6 h even if
 var OUTBOX_MIN_MS = HOUR_MS;        // calendar write at most hourly
 var OUTBOX_MAX_MS = 6 * HOUR_MS;    // ...and at least every 6 h
 var MAX_TRACKED = 450;              // thread ids kept in Script properties (9 kB limit)
+var MAX_ASKS_PER_RUN = 20;
+var ASK_CHARS = 2000;
 
 /** Run once by hand after setting the two script properties. Safe to run again. */
 function setup() {
@@ -96,6 +102,7 @@ function sync_(force) {
     // 1. Look on Google's side only. Nothing here calls Memento.
     var email = safe_('email check', checkEmail_) || { msgs: [], cursor: 0, failed: true };
     var sent = safe_('sent check', function () { return checkSent_(t); }) || { refs: [], cursor: 0, failed: true };
+    var asks = safe_('sent-mail check', function () { return checkAsks_(t); }) || { refs: [], cursor: 0, failed: true };
     var cal = null;
     if (force || t - num('CAL_CHECKED_MS') >= CAL_CHECK_MS) cal = safe_('calendar check', checkCalendar_);
     var calPost = !!cal && (force || cal.hash !== props.getProperty('CAL_HASH') || t - num('CAL_POSTED_MS') >= CAL_HEARTBEAT_MS);
@@ -103,19 +110,22 @@ function sync_(force) {
 
     var gap = props.getProperty('EMAIL_MIN_GAP_MIN');
     var gapMs = (gap === null || gap === '' || isNaN(Number(gap)) ? DEFAULT_EMAIL_GAP_MIN : Math.max(0, Number(gap))) * 60000;
-    var emailDue = email.msgs.length > 0 && (force || t - num('EMAIL_POSTED_MS') >= gapMs);
+    var emailDue = email.msgs.length + asks.refs.length > 0 && (force || t - num('EMAIL_POSTED_MS') >= gapMs);
     var outboxDue = force || t - num('OUTBOX_MS') >= OUTBOX_MAX_MS;
 
     if (!(emailDue || sent.refs.length || calPost || outboxDue)) {
       // Quiet run: Memento (and its database) is not contacted at all.
       if (!email.failed && !email.msgs.length) props.setProperty('GMAIL_CURSOR_MS', String(email.cursor));
       if (!sent.failed) props.setProperty('GMAIL_SENT_CURSOR_MS', String(sent.cursor));
-      console.log('Memento: nothing to send' + (email.msgs.length ? ' yet (' + email.msgs.length + ' new email waiting for the next send)' : '') + '; server not contacted.');
+      if (!asks.failed && !asks.refs.length) props.setProperty('GMAIL_ASKS_CURSOR_MS', String(asks.cursor));
+      var waitingMail = email.msgs.length + asks.refs.length;
+      console.log('Memento: nothing to send' + (waitingMail ? ' yet (' + waitingMail + ' new email waiting for the next send)' : '') + '; server not contacted.');
       return;
     }
 
     // 2. Memento's database is now awake anyway, so send everything that is due.
     if (!email.failed) safe_('email', function () { return postEmail_(email); });
+    if (!asks.failed) safe_('sent mail', function () { return postAsks_(asks); });
     var tracked = safe_('tracked threads', refreshTracked_);
     if (tracked) sent = safe_('sent check', function () { return checkSent_(t); }) || sent; // again, with the fresh list
     if (!sent.failed) safe_('sent replies', function () { return postSent_(sent, tracked); });
@@ -393,6 +403,77 @@ function postSent_(sent, tracked) {
   if (msgs.length < MAX_SENT_PER_RUN) cursor = Math.max(cursor, sent.cursor);
   props.setProperty('GMAIL_SENT_CURSOR_MS', String(cursor));
   return msgs.length ? { sent: count, suggestions: created } : { log: false };
+}
+
+/* ---------------- Waiting on: mail Matt sent (read-only) ---------------- */
+
+/** Sent mail since the asks cursor. Lists ids only: nothing is opened until a run calls Memento. */
+function checkAsks_(runStart) {
+  var props = PropertiesService.getScriptProperties();
+  var cursor = Number(props.getProperty('GMAIL_ASKS_CURSOR_MS') || 0);
+  if (!cursor) cursor = runStart - FIRST_RUN_LOOKBACK_MS; // first run: last 24h only
+  var q = 'in:sent -in:chats -in:drafts after:' + Math.floor(cursor / 1000 - 60);
+  var refs = [];
+  var pageToken = null;
+  do {
+    var list = Gmail.Users.Messages.list('me', { q: q, maxResults: 100, pageToken: pageToken });
+    (list.messages || []).forEach(function (m) { refs.push(m); });
+    pageToken = list.nextPageToken;
+  } while (pageToken && refs.length < 200);
+  return { refs: refs, since: cursor, cursor: Math.max(cursor, runStart - 120000), log: refs.length ? { sentMail: refs.length } : false };
+}
+
+/** Send Matt's own words from new sent mail (quoted history cut, ~2,000 chars, attachment names only). */
+function postAsks_(asks) {
+  var props = PropertiesService.getScriptProperties();
+  if (!asks.refs.length) return { log: false };
+  props.setProperty('EMAIL_POSTED_MS', String(now_()));
+  var cursor = asks.since;
+  var msgs = [];
+  asks.refs.forEach(function (ref) {
+    var m = Gmail.Users.Messages.get('me', ref.id, { format: 'full' });
+    var internal = Number(m.internalDate);
+    if (!(internal > cursor)) return;
+    var labels = m.labelIds || [];
+    if (labels.indexOf('SENT') < 0 || labels.indexOf('DRAFT') >= 0 || labels.indexOf('CHAT') >= 0) return;
+    msgs.push({ raw: m, internal: internal });
+  });
+  msgs.sort(function (a, b) { return a.internal - b.internal; });
+  msgs = msgs.slice(0, MAX_ASKS_PER_RUN);
+
+  var count = 0, created = 0, paused = false;
+  for (var i = 0; i < msgs.length; i += EMAIL_BATCH) {
+    var batch = msgs.slice(i, i + EMAIL_BATCH);
+    var res = api_('post', '/api/ingest/asks', {
+      messages: batch.map(function (x) {
+        var m = x.raw;
+        return {
+          id: m.id,
+          threadId: m.threadId,
+          to: [header_(m, 'To'), header_(m, 'Cc')].filter(function (v) { return v; }).join(', '),
+          subject: header_(m, 'Subject'),
+          date: new Date(x.internal).toISOString(),
+          bodyText: stripQuoted_(bodyText_(m.payload)).slice(0, ASK_CHARS),
+          attachmentNames: attachmentNames_(m.payload),
+        };
+      }),
+    });
+    paused = !!res.paused;
+    created += res.created || 0;
+    var done = {};
+    (res.done || []).forEach(function (id) { done[id] = true; });
+    for (var j = 0; j < batch.length; j++) {
+      if (!done[batch[j].raw.id]) {
+        props.setProperty('GMAIL_ASKS_CURSOR_MS', String(cursor));
+        return { sent: count, suggestions: created, retryLater: batch.length - j };
+      }
+      cursor = Math.max(cursor, batch[j].internal);
+      count++;
+    }
+  }
+  if (msgs.length < MAX_ASKS_PER_RUN) cursor = Math.max(cursor, asks.cursor);
+  props.setProperty('GMAIL_ASKS_CURSOR_MS', String(cursor));
+  return { sent: count, suggestions: created, paused: paused };
 }
 
 /** His reply only: cut "On ... wrote:", forwarded/original-message blocks and ">" lines. */

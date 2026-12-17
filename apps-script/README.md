@@ -10,6 +10,9 @@ This script runs **inside your own Google account**, not on Memento's server. Ev
 4. **Notices your replies.** When you reply in a Gmail thread that one of your open email to-dos came from, the script sends that reply to Memento, which may suggest **"Looks done?"**.
    - Only replies in those tracked threads are sent. Your other sent mail is never read in full or sent.
    - Quoted history is cut off, so only your own words go.
+5. **Notices what you're waiting on.** New mail you **send** goes to Memento (your own words only, about 2,000 characters, plus attachment *names*, never their content), together with new email under the same 30-minute gap. Memento's AI decides whether you asked someone for something and, if so, suggests **"Waiting on Dave: quote"** under Suggested. It never adds it by itself.
+   - When Dave's reply arrives (Primary tab) in that thread, Memento suggests **"Dave replied — close?"**. It never closes anything by itself.
+   - Sent mail has no Primary/Promotions tabs in Gmail, so "sent" here means everything you send except chats and drafts. Mail you send only to yourself is ignored.
 
 Before you start, have these two things ready:
 - your Memento web address, for example `https://memento-xxxx.vercel.app`
@@ -73,11 +76,16 @@ This version adds the "Looks done?" step (4 above) and **saves database hours**:
 
 **Optional:** to change how often new email is sent, add the script property `EMAIL_MIN_GAP_MIN` (minutes, default `30`; `0` sends on every run).
 
+## Updating for "Waiting on" (December 2026)
+
+Replace `Code.gs` with the new file as above and press **⌘S**. `appsscript.json` is unchanged and the script still uses **read-only Gmail** (`gmail.readonly` covers Sent), so Google won't ask for permission again. The new bookkeeping property `GMAIL_ASKS_CURSOR_MS` is written by the script itself; on its first run it looks back 24 hours of sent mail.
+
 ## Good to know
 - **First run:** it only looks at the last 24 hours of email, so there's no flood of old mail.
 - **What's sent to Memento:**
   - Incoming email: sender, subject, date, a snippet and up to about 6,000 characters of the text.
   - Your replies in tracked threads: recipient, subject, date, your reply text (up to about 4,000 characters) and attachment file names.
+  - Mail you send (for "Waiting on"): recipients, subject, date, your own text (up to about 2,000 characters) and attachment file names.
   - Memento stores only the suggestion (title, one-line reason, sender, subject and a link back to Gmail), never the email or reply text.
 - **First run of the reply step:** it looks back 24 hours, tracked in its own `GMAIL_SENT_CURSOR_MS` property.
 - **Pausing:**
