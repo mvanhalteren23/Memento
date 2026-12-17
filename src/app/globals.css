@@ -71,6 +71,7 @@ button { cursor: pointer; }
 .row .grow { flex: 1; min-width: 0; }
 .row .t { overflow-wrap: anywhere; }
 .row .meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+.row .meta .stamp { font-size: 12px; opacity: 0.8; }
 .row.dragging { opacity: 0.6; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dot); flex: none; }
 .check {

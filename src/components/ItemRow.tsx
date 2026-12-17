@@ -1,6 +1,6 @@
 "use client";
 import { useRef, useState } from "react";
-import { KIND_LABEL, whenLabel } from "./format";
+import { KIND_LABEL, createdLabel, whenLabel } from "./format";
 import type { UIItem } from "./types";
 
 /** A list row. Tap opens the sheet; swipe right marks done; swipe left opens the sheet. */
@@ -60,6 +60,11 @@ export function ItemRow({
           {done && item.doneBy && <span>done by {item.doneBy.id === meId ? "you" : item.doneBy.name}</span>}
           {item.fromName && <span className="tag">from {item.fromName}</span>}
           {item.closeHint && !done && <span className="tag hint">reply sent — done?</span>}
+          {item.createdAt && (
+            <span className="stamp" title={`Added ${new Date(item.createdAt).toLocaleString("en-CA", { timeZone: "America/Vancouver" })}`}>
+              Added {createdLabel(item.createdAt)}
+            </span>
+          )}
         </div>
       </div>
       {item.needsCheck && <span className="dot" title="Worth a quick check" aria-label="Worth a quick check" />}

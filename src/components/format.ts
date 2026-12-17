@@ -18,6 +18,16 @@ export function whenLabel(dueAt: string | Date | null, remindAt: string | Date |
   return `${day} ${date.toLocaleTimeString("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}`;
 }
 
+/** Small "when it was added" stamp: "Today 9:14 a.m.", "Yesterday", "Dec 10", or "Dec 10, 2025". */
+export function createdLabel(createdAt: string | Date, now: Date = new Date()): string {
+  const date = new Date(createdAt);
+  const key = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: TZ });
+  if (key(date) === key(now)) return `Today ${date.toLocaleTimeString("en-CA", { timeZone: TZ, hour: "numeric", minute: "2-digit" })}`;
+  if (key(date) === key(new Date(now.getTime() - 86400e3))) return "Yesterday";
+  const sameYear = key(date).slice(0, 4) === key(now).slice(0, 4);
+  return date.toLocaleDateString("en-CA", { timeZone: TZ, month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
 /** "YYYY-MM-DDTHH:mm" in Vancouver, for <input type="datetime-local">. */
 export function toLocalInput(d: string | Date | null): string {
   if (!d) return "";
