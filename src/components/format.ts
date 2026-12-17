@@ -51,4 +51,4 @@ export function fromLocalInput(v: string): string | null {
   return new Date(guess - offset).toISOString();
 }
 
-export const KIND_LABEL = { todo: "To-do", followup: "Follow-up", idea: "Idea", note: "Note" } as const;
+export const KIND_LABEL = { todo: "To-do", followup: "Follow-up", idea: "Idea", note: "Note", waiting: "Waiting on" } as const;

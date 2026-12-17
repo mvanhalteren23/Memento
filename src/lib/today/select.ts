@@ -7,7 +7,7 @@ import { addDays, dateKey, DateKey, dbDateToKey, formatTime } from "../time";
 export type Candidate = {
   id: string;
   title: string;
-  kind: "todo" | "followup" | "idea" | "note";
+  kind: "todo" | "followup" | "idea" | "note" | "waiting";
   status: "inbox" | "today" | "done" | "dropped";
   ownerId: string;
   assigneeId: string | null;

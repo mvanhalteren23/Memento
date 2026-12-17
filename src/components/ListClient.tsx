@@ -59,7 +59,7 @@ export function ListClient({
   const canToday = (i: UIItem) => todayButton && i.status !== "today" && (i.kind === "todo" || i.kind === "followup");
 
   const groups: [string, UIItem[]][] = groupByKind
-    ? (["followup", "todo", "idea", "note"] as const).map((k) => [KIND_LABEL[k] + "s", list.filter((i) => i.kind === k)] as [string, UIItem[]]).filter(([, l]) => l.length)
+    ? (["followup", "todo", "waiting", "idea", "note"] as const).map((k) => [k === "waiting" ? "Waiting on" : KIND_LABEL[k] + "s", list.filter((i) => i.kind === k)] as [string, UIItem[]]).filter(([, l]) => l.length)
     : [["", list]];
 
   return (

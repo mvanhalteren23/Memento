@@ -22,6 +22,8 @@ export type PendingCapture = {
   forUserId?: string | null;
   shared?: boolean;
   capturedAt: string;
+  /** e.g. { shopping: true } from the Shopping view's quick add. */
+  context?: Record<string, unknown>;
 };
 
 const KEY = "memento.pending";

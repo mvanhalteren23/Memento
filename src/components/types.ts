@@ -2,7 +2,7 @@ export type UIItem = {
   id: string;
   title: string;
   body: string | null;
-  kind: "todo" | "followup" | "idea" | "note";
+  kind: "todo" | "followup" | "idea" | "note" | "waiting";
   area: "work" | "home" | null;
   status: "inbox" | "today" | "done" | "dropped";
   person: string | null;
@@ -22,6 +22,19 @@ export type UIItem = {
   fromName?: string | null;
   /** A sent reply suggests this may be done (owner only). */
   closeHint?: boolean;
+  /** Shopping (shared Home list). */
+  shopping?: boolean;
+  aisle?: string | null;
+  store?: string | null;
+  qty?: number;
+  /** Waiting on someone. */
+  waitingSince?: string | Date | null;
+  nudgeAfter?: string | Date | null;
+  /** Place reminder. placeId null + placeName = "Set this place?". */
+  placeId?: string | null;
+  placeName?: string | null;
+  placeTrigger?: "arrive" | "leave" | null;
 };
+export type PlaceUI = { id: string; name: string; aliases: string[]; lat: number; lng: number; radiusM: number };
 export type Person = { id: string; name: string };
 export type ProjectRef = { id: string; name: string; area: "work" | "home" };

@@ -13,7 +13,9 @@ export function ReviewClient({
   meId,
   suggestions = 0,
   looksDone = 0,
+  stillWaiting = [],
 }: {
+  stillWaiting?: { id: string; line: string }[];
   today: UIItem[];
   inbox: UIItem[];
   meId: string;
@@ -38,7 +40,7 @@ export function ReviewClient({
   }
   async function save() {
     setSaving(true);
-    await api("/api/today/review", { method: "POST", json: { ids: list.map((i) => i.id) } });
+    await api("/api/today/review", { method: "POST", json: { ids: list.map((i) => i.id), nudged: stillWaiting.map((w) => w.id) } });
     buzz(40);
     router.push("/");
     router.refresh();
@@ -52,6 +54,15 @@ export function ReviewClient({
           {suggestions} suggestion{suggestions === 1 ? "" : "s"} waiting
           {looksDone > 0 ? ` (${looksDone} look${looksDone === 1 ? "s" : ""} done)` : ""} →
         </Link>
+      )}
+      {stillWaiting.length > 0 && (
+        <section aria-label="Still waiting" style={{ marginBottom: 16 }}>
+          {stillWaiting.map((w) => (
+            <p key={w.id} className="muted" style={{ margin: "4px 0" }}>
+              {w.line}
+            </p>
+          ))}
+        </section>
       )}
       <div className="list">
         {list.map((i) => (

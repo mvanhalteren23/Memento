@@ -7,6 +7,7 @@ import { whenLabel } from "@/components/format";
 import { EventStrip } from "@/components/EventStrip";
 import { ItemRow } from "@/components/ItemRow";
 import { ItemSheet } from "@/components/ItemSheet";
+import { ListClient } from "@/components/ListClient";
 import { useToast } from "@/components/Toast";
 import type { Person, ProjectRef, UIItem } from "@/components/types";
 
@@ -17,9 +18,11 @@ export function TodayClient({
   meId,
   drafted,
   events = [],
+  waiting = [],
   people,
   projects,
 }: {
+  waiting?: UIItem[];
   items: UIItem[];
   meId: string;
   drafted: boolean;
@@ -138,6 +141,12 @@ export function TodayClient({
             </Link>
           </p>
         </>
+      )}
+      {waiting.length > 0 && (
+        <section className="waiting-list" aria-label="Waiting on">
+          <h2>Waiting on</h2>
+          <ListClient items={waiting} meId={meId} people={people} projects={projects} empty="" />
+        </section>
       )}
       {open && <ItemSheet item={open} meId={meId} people={people} projects={projects} onClose={() => setOpen(null)} onChanged={() => router.refresh()} />}
     </main>

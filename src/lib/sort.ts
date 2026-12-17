@@ -3,8 +3,10 @@
  * The AI splits a capture into items; this turns its loose JSON into safe item drafts.
  */
 import { parseWhen, resolveLocal, When } from "./dates";
+import { parsePlace, PlaceRef } from "./places";
+import { Aisle, guessAisle, normalizeAisle, shoppingTitle, splitStore } from "./shopping";
 
-export type Kind = "todo" | "followup" | "idea" | "note";
+export type Kind = "todo" | "followup" | "idea" | "note" | "waiting";
 export type Area = "work" | "home";
 
 export type AiItem = {
@@ -18,6 +20,10 @@ export type AiItem = {
   when_date?: unknown;
   when_time?: unknown;
   confidence?: unknown;
+  shopping?: unknown;
+  aisle?: unknown;
+  store?: unknown;
+  place_phrase?: unknown;
 };
 
 export type ItemDraft = {
@@ -31,11 +37,30 @@ export type ItemDraft = {
   remindAt: Date | null;
   sortConfidence: number;
   needsCheck: boolean;
+  /** Shopping items go to the shared Home list (never a private Inbox). */
+  shopping: boolean;
+  aisle: Aisle | null;
+  store: string | null;
+  /** Place reminder: a saved place (placeId) or an unknown spoken name (placeName only). */
+  placeId: string | null;
+  placeName: string | null;
+  placeTrigger: "arrive" | "leave" | null;
 };
 
+export type SortContext = { rawText: string; now: Date; projects: { id: string; name: string }[]; places?: PlaceRef[] };
+
+const noExtras = { shopping: false, aisle: null, store: null, placeId: null, placeName: null, placeTrigger: null } as const;
+
+function placeFields(text: string | null, places: PlaceRef[] | undefined) {
+  if (!text) return {};
+  const m = parsePlace(text, places ?? []);
+  return m ? { placeId: m.placeId, placeName: m.placeName, placeTrigger: m.trigger } : {};
+}
+
 export const CONFIDENCE_THRESHOLD = 0.7;
-const KINDS: Kind[] = ["todo", "followup", "idea", "note"];
-const MAX_ITEMS = 10;
+const KINDS: Kind[] = ["todo", "followup", "idea", "note", "waiting"];
+/** A few minutes of dictation can hold many items. */
+export const MAX_ITEMS = 20;
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 
@@ -49,10 +74,17 @@ export function cleanTitle(raw: string): string {
 }
 
 /** The deterministic item used before (and if) AI sorting runs. */
-export function placeholderDraft(rawText: string, now: Date): ItemDraft {
+export function placeholderDraft(rawText: string, now: Date, opts: { shopping?: boolean; places?: PlaceRef[] } = {}): ItemDraft {
   const when = parseWhen(rawText, now);
   const firstLine = rawText.split("\n")[0];
+  if (opts.shopping) {
+    const { item, store } = splitStore(firstLine);
+    const title = shoppingTitle(item) || "(empty)";
+    return { ...placeholderDraft(rawText, now), ...placeFields(rawText, opts.places), title, body: null, kind: "todo", area: "home", shopping: true, aisle: guessAisle(title), store, dueAt: null, remindAt: null };
+  }
   return {
+    ...noExtras,
+    ...placeFields(rawText, opts.places),
     title: cleanTitle(firstLine) || "(empty capture)",
     body: rawText,
     kind: /^\s*idea\b/i.test(rawText) ? "idea" : "todo",
@@ -68,7 +100,7 @@ export function placeholderDraft(rawText: string, now: Date): ItemDraft {
 
 export function normalizeSortItems(
   raw: unknown,
-  ctx: { rawText: string; now: Date; projects: { id: string; name: string }[] },
+  ctx: SortContext,
 ): ItemDraft[] {
   const list = Array.isArray(raw) ? (raw as AiItem[]) : [];
   const out: ItemDraft[] = [];
@@ -90,12 +122,13 @@ export function normalizeSortItems(
 
     // Anything involving another person is a follow-up.
     if (person && kind === "todo") kind = "followup";
-    if (kind === "followup" && !person) {
+    if ((kind === "followup" || kind === "waiting") && !person) {
       kind = "todo";
       needsCheck = true;
     }
+    const shopping = ai.shopping === true && kind === "todo";
 
-    const area: Area | null = ai.area === "work" || ai.area === "home" ? ai.area : null;
+    const area: Area | null = shopping ? "home" : ai.area === "work" || ai.area === "home" ? ai.area : null;
     const projectName = str(ai.project)?.toLowerCase();
     const project = projectName ? ctx.projects.find((p) => p.name.toLowerCase() === projectName) : undefined;
 
@@ -113,20 +146,35 @@ export function normalizeSortItems(
     if (confidence < CONFIDENCE_THRESHOLD) needsCheck = true;
     if (needsCheck) confidence = Math.min(confidence, CONFIDENCE_THRESHOLD - 0.01);
 
+    let finalTitle = title;
+    let store = str(ai.store)?.slice(0, 40) ?? null;
+    if (shopping) {
+      const s = splitStore(titleSrc);
+      store = store ?? s.store;
+      finalTitle = shoppingTitle(s.item);
+    }
+    // Shopping lists are about the store, not a place reminder, unless a place was named for it.
+    const place = placeFields(str(ai.place_phrase) ?? (shopping ? null : str(ai.body)), ctx.places);
+
     out.push({
-      title,
+      ...noExtras,
+      ...place,
+      shopping,
+      aisle: shopping ? (normalizeAisle(ai.aisle) ?? guessAisle(finalTitle)) : null,
+      store: shopping ? store : null,
+      title: finalTitle,
       body: str(ai.body) ?? null,
       kind,
       area,
       projectId: project?.id ?? null,
-      person: kind === "followup" ? person : null,
-      dueAt: when.dueAt ?? null,
-      remindAt: when.remindAt ?? null,
+      person: kind === "followup" || kind === "waiting" ? person : null,
+      dueAt: shopping ? null : (when.dueAt ?? null),
+      remindAt: shopping ? null : (when.remindAt ?? null),
       sortConfidence: confidence,
       needsCheck,
     });
   }
 
-  if (out.length === 0) return [placeholderDraft(ctx.rawText, ctx.now)];
+  if (out.length === 0) return [placeholderDraft(ctx.rawText, ctx.now, { places: ctx.places })];
   return out;
 }

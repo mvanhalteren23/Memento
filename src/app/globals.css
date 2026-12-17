@@ -145,3 +145,20 @@ button { cursor: pointer; }
 .sugg.close { border-style: dashed; }
 .sugg.close .from { color: var(--accent); font-weight: 600; }
 .tag.hint { background: transparent; border: 1px dashed var(--accent); color: var(--accent); }
+
+/* Home tabs + Shopping view */
+.tabs { margin: 4px 0 16px; }
+.chip.big { min-height: 44px; padding: 0 18px; font-size: 16px; text-decoration: none; display: inline-flex; align-items: center; }
+.shop-add { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 6px 0 10px; margin-bottom: 6px; }
+.row.shop { padding: 0 8px 0 0; }
+.shop-tap { flex: 1; display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 14px; background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.shop-tap .t { font-size: 18px; display: block; }
+.shop-tap .meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; }
+.row.shop.ticked { opacity: 0.45; transition: opacity 0.25s; }
+.row.shop.ticked .t { text-decoration: line-through; }
+.place-tag { white-space: nowrap; }
+.tag.ask { border-style: dashed; }
+.waiting-list .row .meta .since { white-space: nowrap; }
+.status-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; }
+.build-prompt textarea { width: 100%; min-height: 110px; font: inherit; font-size: 15px; padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); box-sizing: border-box; }
+.build-prompt .deps { font-size: 13px; color: var(--muted); }

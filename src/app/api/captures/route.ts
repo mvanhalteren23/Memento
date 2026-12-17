@@ -3,10 +3,13 @@ import { captureAndSort } from "@/lib/capture-flow";
 import { todayFocus } from "@/lib/android/focus";
 import { apiUserOrDevice, HttpError, otherUsers, route } from "@/lib/session";
 
+/** Sorting runs after the answer; a few minutes of dictation can take a while. */
+export const maxDuration = 60;
+
 const Body = z.object({
   clientId: z.string().min(1).max(100),
   text: z.string().min(1).max(10_000),
-  source: z.enum(["phone", "voice", "share"]).default("phone"),
+  source: z.enum(["phone", "voice", "share", "watch"]).default("phone"),
   forUserId: z.string().nullish(),
   shared: z.boolean().optional(),
   context: z.record(z.unknown()).nullish(),

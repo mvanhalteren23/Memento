@@ -11,7 +11,7 @@ export type Sugg = {
   type?: "new_item" | "close_item";
   itemTitle?: string | null;
   title: string;
-  kind: "todo" | "followup" | "idea" | "note";
+  kind: "todo" | "followup" | "idea" | "note" | "waiting";
   person: string | null;
   dueAt: string | Date | null;
   remindAt: string | Date | null;

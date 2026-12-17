@@ -15,6 +15,8 @@ export async function aiSort(input: { rawText: string; now: Date; projects: { na
     user: sortUser(input.rawText, describeNow(input.now), input.projects.map((p) => p.name)),
     name: "sorted_items",
     schema: SORT_SCHEMA,
+    // Room for a few minutes of dictation split into many items.
+    maxTokens: 4000,
   });
   return out.items;
 }

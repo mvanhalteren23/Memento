@@ -4,9 +4,15 @@
  *
  * Database access goes through CaptureRepo so the rules can be tested without Postgres.
  */
+import type { PlaceRef } from "./places";
 import { ItemDraft, normalizeSortItems, placeholderDraft } from "./sort";
 
 export type Source = "phone" | "voice" | "share" | "watch" | "claude" | "gemini" | "message";
+
+/** Quick add from the Shopping view: context { shopping: true }. */
+export function isShoppingCapture(context: unknown): boolean {
+  return !!context && typeof context === "object" && (context as Record<string, unknown>).shopping === true;
+}
 
 export type CaptureInput = {
   userId: string;
@@ -32,8 +38,12 @@ export interface CaptureRepo {
   /** Same user, same text, captured at or after `since`: a double tap. */
   findRecentDuplicate(userId: string, rawText: string, since: Date): Promise<SavedCapture | null>;
   /** Save the capture and its placeholder item in one transaction. */
-  createWithPlaceholder(input: CaptureInput, placeholder: ItemDraft, now: Date): Promise<SavedCapture>;
-  getForSort(captureId: string): Promise<(SavedCapture & { projects: { id: string; name: string }[] }) | null>;
+  createWithPlaceholder(input: CaptureInput, placeholder: ItemDraft | null, now: Date): Promise<SavedCapture>;
+  getForSort(captureId: string): Promise<(SavedCapture & { projects: { id: string; name: string }[]; places?: PlaceRef[]; sortState?: string }) | null>;
+  /** The user's saved places (for "when I get home"). */
+  placesFor?(userId: string): Promise<PlaceRef[]>;
+  /** Shopping duplicate guard: bump an unticked item with the same name; returns its id, or null. */
+  bumpShopping?(userId: string, title: string): Promise<string | null>;
   /** Replace the placeholder with sorted items (first draft updates it, the rest are new). */
   applySort(captureId: string, drafts: ItemDraft[]): Promise<string[]>;
   markSortFailed(captureId: string, error: string): Promise<void>;
@@ -61,7 +71,15 @@ export async function saveCapture(
   const dup = await repo.findRecentDuplicate(input.userId, rawText, new Date(now.getTime() - DUPLICATE_WINDOW_MS));
   if (dup) return { capture: dup, created: false };
 
-  const capture = await repo.createWithPlaceholder({ ...input, rawText }, placeholderDraft(rawText, now), now);
+  const shopping = isShoppingCapture(input.context);
+  const places = repo.placesFor ? await repo.placesFor(input.userId) : [];
+  const placeholder = placeholderDraft(rawText, now, { shopping, places });
+  // "milk" quick-added while an unticked "milk" is on the list: bump it to "milk ×2" instead.
+  if (shopping && !rawText.includes("\n") && repo.bumpShopping && (await repo.bumpShopping(input.userId, placeholder.title))) {
+    const capture = await repo.createWithPlaceholder({ ...input, rawText }, null, now);
+    return { capture, created: true };
+  }
+  const capture = await repo.createWithPlaceholder({ ...input, rawText }, placeholder, now);
   return { capture, created: true };
 }
 
@@ -73,11 +91,12 @@ export async function sortCapture(
 ): Promise<{ ok: boolean; itemIds: string[]; error?: string }> {
   const cap = await repo.getForSort(captureId);
   if (!cap) return { ok: false, itemIds: [], error: "not found" };
+  if (cap.sortState === "sorted") return { ok: true, itemIds: [] }; // e.g. a bumped shopping duplicate
   try {
     // Dates are read relative to when Matt said it, not when sorting ran (retries can be hours later).
     const said = cap.capturedAt ?? now;
     const raw = await sorter({ rawText: cap.rawText, now: said, projects: cap.projects });
-    const drafts = normalizeSortItems(raw, { rawText: cap.rawText, now: said, projects: cap.projects });
+    const drafts = normalizeSortItems(raw, { rawText: cap.rawText, now: said, projects: cap.projects, places: cap.places });
     const itemIds = await repo.applySort(captureId, drafts);
     return { ok: true, itemIds };
   } catch (e) {

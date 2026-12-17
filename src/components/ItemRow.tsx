@@ -47,10 +47,19 @@ export function ItemRow({
         <button className={`check ${done ? "on" : ""}`} aria-label={done ? "Done" : "Mark done"} onClick={() => onDone(item)} />
       )}
       <div className="grow" onClick={() => onOpen(item)} role="button" tabIndex={0}>
-        <div className="t">{item.title}</div>
+        <div className="t">
+          {item.kind === "waiting" ? `Waiting on ${item.person ?? "someone"}: ${item.title}` : item.qty && item.qty > 1 ? `${item.title} ×${item.qty}` : item.title}
+        </div>
         <div className="meta">
           {showKind && <span>{KIND_LABEL[item.kind]}</span>}
-          {item.person && <span>{item.person}</span>}
+          {item.person && item.kind !== "waiting" && <span>{item.person}</span>}
+          {item.placeName && (
+            <span className={`tag place-tag ${item.placeId ? "" : "ask"}`} title={item.placeId ? undefined : "Tap to set this place"}>
+              📍 {item.placeTrigger === "leave" ? "leaving " : ""}
+              {item.placeName}
+              {item.placeId ? "" : " · set this place?"}
+            </span>
+          )}
           {when && <span>{when}</span>}
           {item.area && <span className="tag">{item.area}</span>}
           {item.project && <span className="tag">{item.project.name}</span>}

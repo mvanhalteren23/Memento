@@ -11,7 +11,8 @@ export default async function InboxPage() {
   const user = await requireUser();
   // My inbox: my own items and anything assigned to me (shared Home items live on the Home tab).
   const [rawItems, extras, suggestions, hints] = await Promise.all([
-    listItems(user.id, { status: "inbox", OR: [{ visibility: "private" }, { assigneeId: user.id }] }),
+    // Waiting-on items live on Today ("Waiting on"); shopping lives on Home → Shopping.
+    listItems(user.id, { status: "inbox", kind: { not: "waiting" }, shopping: false, OR: [{ visibility: "private" }, { assigneeId: user.id }] }),
     pageData(user.id),
     user.role === "owner" ? pendingSuggestions(user.id) : Promise.resolve([]),
     user.role === "owner" ? closeHintIds(user.id) : Promise.resolve(new Set<string>()),
