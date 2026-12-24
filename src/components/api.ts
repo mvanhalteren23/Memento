@@ -41,6 +41,13 @@ function write(list: PendingCapture[]) {
   } catch {}
 }
 
+function setAside(c: PendingCapture) {
+  try {
+    const old = JSON.parse(localStorage.getItem("memento.rejected") ?? "[]");
+    localStorage.setItem("memento.rejected", JSON.stringify([...old, c].slice(-20)));
+  } catch {}
+}
+
 export function newClientId(): string {
   return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
@@ -65,6 +72,8 @@ export async function flushQueue(): Promise<number> {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(c),
       });
+      // 400 = the server can never accept it (e.g. far too long): keep a copy aside instead of deleting it.
+      if (res.status === 400) setAside(c);
       if (res.ok || res.status === 400) write(read().filter((p) => p.clientId !== c.clientId));
       else break;
     }

@@ -39,19 +39,20 @@ export async function aiDraftToday(input: {
   return Array.isArray(out.picks) ? out.picks : [];
 }
 
+/** Ids of the entries that match a search by meaning, best first. Entries are numbered so ids can't be garbled. */
 export async function aiRerank(query: string, docs: { id: string; text: string }[]): Promise<string[]> {
-  const list = docs.map((d) => `- id=${d.id}: ${d.text.slice(0, 300)}`).join("\n");
-  const out = await structured<{ ids: string[] }>({
+  const list = docs.map((d, i) => `${i + 1}. ${d.text.replace(/\s+/g, " ").slice(0, 240)}`).join("\n");
+  const out = await structured<{ matches: unknown }>({
     model: AI_SORT_MODEL(),
     system: RERANK_SYSTEM,
-    user: `Search: ${query}\nResults:\n${list}`,
-    name: "ranked",
+    user: `Search: ${query}\nEntries:\n${list}`,
+    name: "matches",
     schema: RERANK_SCHEMA,
-    maxTokens: 800,
+    maxTokens: 500,
   });
-  return Array.isArray(out.ids) ? out.ids : [];
+  const nums = Array.isArray(out.matches) ? out.matches : [];
+  return [...new Set(nums.map((n) => docs[Number(n) - 1]?.id).filter((id): id is string => !!id))];
 }
-
 
 /** One email in, the model's raw task list out (cleaned later by normalizeEmailSuggestions). */
 export async function aiExtractEmail(email: EmailIn, now: Date): Promise<unknown> {

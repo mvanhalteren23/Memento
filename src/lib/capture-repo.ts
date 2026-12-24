@@ -3,6 +3,7 @@ import { prisma } from "./db";
 import { isShoppingCapture, type CaptureInput, type CaptureRepo, type SavedCapture } from "./capture";
 import { guessAisle, shoppingKey } from "./shopping";
 import type { ItemDraft } from "./sort";
+import { anchorDay } from "./repeat";
 import { nudgeAfterFrom } from "./waiting";
 
 const pick = (c: { id: string; userId: string; rawText: string; forUserId: string | null; shared: boolean; capturedAt: Date }): SavedCapture => ({
@@ -32,6 +33,8 @@ function itemData(d: ItemDraft) {
     placeId: d.placeId,
     placeName: d.placeName,
     placeTrigger: d.placeTrigger,
+    repeat: d.repeat,
+    repeatDay: d.repeat ? anchorDay(d, d.repeat, new Date()) : null,
   };
 }
 
@@ -151,7 +154,8 @@ export const prismaCaptureRepo: CaptureRepo = {
       const fromName = fromNameOf(cap.context);
       const ids: string[] = [];
       // If Matt already edited or finished the placeholder, leave it alone and only add the extras.
-      const untouched = placeholder && placeholder.status === "inbox" && placeholder.needsCheck && placeholder.updatedAt.getTime() - placeholder.createdAt.getTime() < 1000;
+      // (Any edit clears needsCheck. Timestamps can't tell: queuing its reminder also updates the row.)
+      const untouched = placeholder && placeholder.status === "inbox" && placeholder.needsCheck && (placeholder.sortConfidence ?? 0) === 0;
       let placeholderFree = !!placeholder && !!untouched;
       for (let i = 0; i < drafts.length; i++) {
         const d = drafts[i];

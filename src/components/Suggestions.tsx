@@ -1,6 +1,6 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, buzz } from "./api";
 import { fromLocalInput, toLocalInput, whenLabel } from "./format";
 import { useToast } from "./Toast";
@@ -27,19 +27,42 @@ export function Suggestions({ items }: { items: Sugg[] }) {
   const [editing, setEditing] = useState<Sugg | null>(null);
   const router = useRouter();
   const toast = useToast();
+  useEffect(() => setList(items), [items]);
   if (!list.length) return null;
+
+  const putBack = (s: Sugg) => setList((l) => (l.some((x) => x.id === s.id) ? l : [s, ...l]));
 
   async function accept(s: Sugg, edits?: Record<string, unknown>) {
     setList((l) => l.filter((x) => x.id !== s.id));
     setEditing(null);
-    await api(`/api/suggestions/${s.id}/accept`, { method: "POST", json: edits ?? {} });
+    try {
+      await api(`/api/suggestions/${s.id}/accept`, { method: "POST", json: edits ?? {} });
+    } catch {
+      putBack(s);
+      toast("That didn't go through. Try again in a moment.");
+      return;
+    }
     buzz(30);
     toast(s.type === "close_item" ? "Marked done" : "Added to Inbox");
     router.refresh();
   }
   async function dismiss(s: Sugg) {
     setList((l) => l.filter((x) => x.id !== s.id));
-    await api(`/api/suggestions/${s.id}/dismiss`, { method: "POST" });
+    try {
+      await api(`/api/suggestions/${s.id}/dismiss`, { method: "POST" });
+    } catch {
+      putBack(s);
+      toast("That didn't go through. Try again in a moment.");
+      return;
+    }
+    toast(s.type === "close_item" ? "Kept open" : "Dismissed", {
+      label: "Undo",
+      run: async () => {
+        await api(`/api/suggestions/${s.id}/restore`, { method: "POST" }).catch(() => toast("Couldn't undo that."));
+        router.refresh();
+      },
+    });
+    router.refresh();
   }
 
   return (
@@ -60,10 +83,7 @@ export function Suggestions({ items }: { items: Sugg[] }) {
                 </button>
                 <button
                   className="chip"
-                  onClick={async () => {
-                    await dismiss(s);
-                    router.refresh();
-                  }}
+                  onClick={() => dismiss(s)}
                 >
                   {s.kind === "waiting" ? "Keep waiting" : "Keep open"}
                 </button>

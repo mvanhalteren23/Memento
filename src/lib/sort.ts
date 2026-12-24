@@ -4,6 +4,7 @@
  */
 import { parseWhen, resolveLocal, When } from "./dates";
 import { parsePlace, PlaceRef } from "./places";
+import { firstDate, normalizeRepeat, parseRepeat, Repeat } from "./repeat";
 import { Aisle, guessAisle, normalizeAisle, shoppingTitle, splitStore } from "./shopping";
 
 export type Kind = "todo" | "followup" | "idea" | "note" | "waiting";
@@ -24,6 +25,8 @@ export type AiItem = {
   aisle?: unknown;
   store?: unknown;
   place_phrase?: unknown;
+  repeat?: unknown;
+  repeat_phrase?: unknown;
 };
 
 export type ItemDraft = {
@@ -45,11 +48,13 @@ export type ItemDraft = {
   placeId: string | null;
   placeName: string | null;
   placeTrigger: "arrive" | "leave" | null;
+  /** "every Monday": Done creates the next one. */
+  repeat: Repeat | null;
 };
 
 export type SortContext = { rawText: string; now: Date; projects: { id: string; name: string }[]; places?: PlaceRef[] };
 
-const noExtras = { shopping: false, aisle: null, store: null, placeId: null, placeName: null, placeTrigger: null } as const;
+const noExtras = { shopping: false, aisle: null, store: null, placeId: null, placeName: null, placeTrigger: null, repeat: null } as const;
 
 function placeFields(text: string | null, places: PlaceRef[] | undefined) {
   if (!text) return {};
@@ -80,19 +85,22 @@ export function placeholderDraft(rawText: string, now: Date, opts: { shopping?: 
   if (opts.shopping) {
     const { item, store } = splitStore(firstLine);
     const title = shoppingTitle(item) || "(empty)";
-    return { ...placeholderDraft(rawText, now), ...placeFields(rawText, opts.places), title, body: null, kind: "todo", area: "home", shopping: true, aisle: guessAisle(title), store, dueAt: null, remindAt: null };
+    return { ...placeholderDraft(rawText, now), ...placeFields(rawText, opts.places), title, body: null, kind: "todo", area: "home", shopping: true, aisle: guessAisle(title), store, dueAt: null, remindAt: null, repeat: null };
   }
+  const kind: Kind = /^\s*idea\b/i.test(rawText) ? "idea" : "todo";
+  const repeat = kind === "todo" ? parseRepeat(rawText) : null;
+  const dated = { dueAt: when.dueAt ?? null, remindAt: when.remindAt ?? null };
   return {
     ...noExtras,
     ...placeFields(rawText, opts.places),
     title: cleanTitle(firstLine) || "(empty capture)",
     body: rawText,
-    kind: /^\s*idea\b/i.test(rawText) ? "idea" : "todo",
+    kind,
     area: null,
     projectId: null,
     person: null,
-    dueAt: when.dueAt ?? null,
-    remindAt: when.remindAt ?? null,
+    ...(repeat ? firstDate(dated, repeat, now) : dated),
+    repeat,
     sortConfidence: 0,
     needsCheck: true,
   };
@@ -135,12 +143,21 @@ export function normalizeSortItems(
     // Dates: our parser on the AI's quoted phrase wins; the AI's resolved date/time is the fallback.
     let when: When = {};
     const phrase = str(ai.when_phrase);
+    const repeatPhrase = str(ai.repeat_phrase);
     if (phrase) when = parseWhen(phrase, ctx.now);
+    if (!when.remindAt && !when.dueAt && repeatPhrase) when = parseWhen(repeatPhrase, ctx.now);
     if (!when.remindAt && !when.dueAt) when = resolveLocal(str(ai.when_date), str(ai.when_time));
     if (when.remindAt && when.remindAt.getTime() < ctx.now.getTime() - 60e3) {
       // A reminder in the past is almost certainly a misread.
       when = {};
       needsCheck = true;
+    }
+
+    // Repeats need the person's own words for it ("every Monday"), not just the model's guess.
+    const repeat = repeatPhrase && !shopping && (kind === "todo" || kind === "followup") ? (parseRepeat(repeatPhrase) ?? normalizeRepeat(ai.repeat)) : null;
+    if (repeat) {
+      const f = firstDate({ dueAt: when.dueAt ?? null, remindAt: when.remindAt ?? null }, repeat, ctx.now);
+      when = { dueAt: f.dueAt ?? undefined, remindAt: f.remindAt ?? undefined };
     }
 
     if (confidence < CONFIDENCE_THRESHOLD) needsCheck = true;
@@ -170,6 +187,7 @@ export function normalizeSortItems(
       person: kind === "followup" || kind === "waiting" ? person : null,
       dueAt: shopping ? null : (when.dueAt ?? null),
       remindAt: shopping ? null : (when.remindAt ?? null),
+      repeat,
       sortConfidence: confidence,
       needsCheck,
     });

@@ -51,4 +51,23 @@ export function fromLocalInput(v: string): string | null {
   return new Date(guess - offset).toISOString();
 }
 
+/** Is this planned for a later day (so it can wait out of sight)? */
+export function isLater(i: { dueAt: string | Date | null; remindAt: string | Date | null }, now: Date = new Date()): boolean {
+  const d = i.remindAt ?? i.dueAt;
+  if (!d) return false;
+  const key = (x: Date) => x.toLocaleDateString("en-CA", { timeZone: TZ });
+  return key(new Date(d)) > key(now);
+}
+
+/** One-tap reminder times: in an hour, tonight at 7 (until then), tomorrow at 9. */
+export function quickTimes(now: Date = new Date()): { label: string; iso: string }[] {
+  const day = (d: Date) => toLocalInput(d).slice(0, 10);
+  const hour = new Date(Math.ceil((now.getTime() + 3600e3) / 300e3) * 300e3);
+  const tonight = fromLocalInput(`${day(now)}T19:00`)!;
+  const out = [{ label: "In 1 hour", iso: hour.toISOString() }];
+  if (new Date(tonight).getTime() - now.getTime() > 3600e3) out.push({ label: "Tonight 7", iso: tonight });
+  out.push({ label: "Tomorrow 9", iso: fromLocalInput(`${day(new Date(now.getTime() + 86400e3))}T09:00`)! });
+  return out;
+}
+
 export const KIND_LABEL = { todo: "To-do", followup: "Follow-up", idea: "Idea", note: "Note", waiting: "Waiting on" } as const;

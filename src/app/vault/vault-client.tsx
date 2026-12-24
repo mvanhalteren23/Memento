@@ -1,10 +1,14 @@
 "use client";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/components/api";
 import { ListClient } from "@/components/ListClient";
+import { useToast } from "@/components/Toast";
 import type { Person, ProjectRef, UIItem } from "@/components/types";
 
-export function VaultClient({ items, meId, highlight, people, projects }: { items: UIItem[]; meId: string; highlight: string[]; people: Person[]; projects: ProjectRef[] }) {
+export function VaultClient({ items, meId, highlight, find = false, people, projects }: { items: UIItem[]; meId: string; highlight: string[]; find?: boolean; people: Person[]; projects: ProjectRef[] }) {
+  const router = useRouter();
+  const toast = useToast();
   const [area, setArea] = useState<"work" | "home" | null>(null);
   const [project, setProject] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -17,6 +21,8 @@ export function VaultClient({ items, meId, highlight, people, projects }: { item
     setSearching(true);
     try {
       setResults((await api<{ items: UIItem[] }>(`/api/vault/search?q=${encodeURIComponent(q)}`)).items);
+    } catch {
+      toast("Search didn't work just now. Try again in a moment.");
     } finally {
       setSearching(false);
     }
@@ -27,13 +33,14 @@ export function VaultClient({ items, meId, highlight, people, projects }: { item
 
   return (
     <main>
-      <h1>Idea Vault</h1>
+      <h1>Ideas</h1>
       <form className="search" onSubmit={search}>
-        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by meaning…" enterKeyHint="search" />
+        <input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find anything you've saved…" aria-label="Search everything" enterKeyHint="search" autoFocus={find} />
         <button className="btn" disabled={searching}>
           {searching ? "…" : "Search"}
         </button>
       </form>
+      <p className="muted small">Searches to-dos, ideas and notes, including finished ones. Your own words are fine.</p>
       <div className="chips" style={{ margin: "12px 0" }}>
         {(["work", "home"] as const).map((a) => (
           <button key={a} className={`chip ${area === a ? "on" : ""}`} onClick={() => setArea(area === a ? null : a)}>
@@ -46,7 +53,7 @@ export function VaultClient({ items, meId, highlight, people, projects }: { item
           </button>
         ))}
         {(results || highlight.length > 0) && (
-          <button className="chip" onClick={() => { setResults(null); setQ(""); history.replaceState(null, "", "/vault"); location.reload(); }}>
+          <button className="chip" onClick={() => { setResults(null); setQ(""); router.replace("/vault"); }}>
             Show all
           </button>
         )}

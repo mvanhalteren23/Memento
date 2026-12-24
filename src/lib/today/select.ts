@@ -18,6 +18,7 @@ export type Candidate = {
   todayDate: Date | null;
   createdAt: Date;
   ownerName?: string;
+  repeat?: string | null;
 };
 
 export type Pick = { id: string; reason: string; score: number };
@@ -29,6 +30,9 @@ export function eligible(c: Candidate, userId: string, todayKey: DateKey): boole
   if (c.status !== "inbox" && c.status !== "today") return false;
   if (c.kind === "idea" || c.kind === "note") return false;
   if (c.assigneeId && c.assigneeId !== userId) return false;
+  // Something planned for a later day waits for it (it still counts from two days before).
+  const planned = c.remindAt ?? c.dueAt;
+  if (planned && dateKey(planned) > addDays(todayKey, c.repeat ? 0 : 2)) return false;
   if (c.ownerId !== userId && c.assigneeId !== userId) {
     // Unassigned shared items only when they're due (or reminding) today.
     if (c.visibility !== "shared_home") return false;
@@ -46,7 +50,8 @@ export function scoreCandidate(c: Candidate, userId: string, todayKey: DateKey):
   const base = { id: c.id, inbox: false };
   if (c.remindAt && dateKey(c.remindAt) === todayKey) return { ...base, score: 100, reason: `Reminder at ${formatTime(c.remindAt)}` };
   if (c.dueAt && dateKey(c.dueAt) === todayKey) return { ...base, score: 90, reason: "You said today" };
-  if (c.dueAt && dateKey(c.dueAt) < todayKey) return { ...base, score: 80, reason: "Still open from earlier" };
+  // A reminder that went off on an earlier day and wasn't done counts too, so it isn't forgotten.
+  if ((c.dueAt && dateKey(c.dueAt) < todayKey) || (c.remindAt && dateKey(c.remindAt) < todayKey)) return { ...base, score: 80, reason: "Still open from earlier" };
   if (c.todayDate && dbDateToKey(c.todayDate) === yesterday) return { ...base, score: 70, reason: "Carried over from yesterday" };
   if (c.ownerId !== userId && c.assigneeId === userId) return { ...base, score: 60, reason: `${c.ownerName ?? "Someone"} sent this` };
   if (c.kind === "followup") return { ...base, score: 50, reason: c.person ? `Follow up with ${c.person}` : "Open follow-up" };

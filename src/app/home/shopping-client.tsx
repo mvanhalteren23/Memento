@@ -89,8 +89,12 @@ export function ShoppingClient({ items, meId, people, projects }: { items: UIIte
 
   async function clearTicked() {
     setList((l) => l.filter((i) => i.status !== "done" || (store && i.store !== store && !!i.store)));
-    await api("/api/shopping/clear", { method: "POST", json: { store } });
-    buzz(30);
+    try {
+      await api("/api/shopping/clear", { method: "POST", json: { store } });
+      buzz(30);
+    } catch {
+      toast("Couldn't clear those. Try again in a moment.");
+    }
     router.refresh();
   }
 

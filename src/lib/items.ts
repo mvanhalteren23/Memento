@@ -4,6 +4,7 @@ import { pushToUser } from "./push";
 import { syncReminder } from "./reminders";
 import { HttpError } from "./http";
 import { dateKey, keyToDbDate } from "./time";
+import { anchorDay, firstDate, nextAfterDone, Repeat } from "./repeat";
 import { canSee, visibleTo } from "./visibility";
 import { nudgeAfterFrom } from "./waiting";
 
@@ -30,11 +31,16 @@ export function listItems(userId: string, where: Prisma.ItemWhereInput, orderBy:
 export async function markDone(user: User, id: string) {
   const item = await loadVisible(user.id, id);
   if (item.status === "done") return item;
-  const updated = await prisma.item.update({
-    where: { id },
-    data: { status: "done", doneAt: new Date(), doneById: user.id, focusOrder: null },
+  const now = new Date();
+  // Claimed, so two taps (phone and watch) can't finish it twice or create two next occurrences.
+  const claimed = await prisma.item.updateMany({
+    where: { id, status: { not: "done" } },
+    data: { status: "done", doneAt: now, doneById: user.id, focusOrder: null },
   });
+  if (claimed.count === 0) return prisma.item.findUniqueOrThrow({ where: { id } });
   await syncReminder(id);
+  if (item.repeat && item.status !== "dropped") await createNext(item, now);
+  const updated = await prisma.item.findUniqueOrThrow({ where: { id } });
   // Tell whoever sent it (e.g. Naomi's "For Matt" item) that it's done.
   if (item.ownerId !== user.id && (item.assigneeId === user.id || item.visibility === "private")) {
     await pushToUser(item.ownerId, { title: `${user.name} finished: ${item.title}`, url: "/", tag: `done-${id}` });
@@ -42,10 +48,45 @@ export async function markDone(user: User, id: string) {
   return updated;
 }
 
+/** A repeating to-do was finished: put the next one in the Inbox (it stays under "Coming up" until its day). */
+async function createNext(item: Item, now: Date) {
+  const next = await prisma.item.create({
+    data: {
+      ownerId: item.ownerId,
+      assigneeId: item.assigneeId,
+      visibility: item.visibility,
+      title: item.title,
+      body: item.body,
+      kind: item.kind,
+      area: item.area,
+      projectId: item.projectId,
+      person: item.person,
+      placeId: item.placeId,
+      placeName: item.placeName,
+      placeTrigger: item.placeTrigger,
+      fromName: item.fromName,
+      captureId: item.captureId,
+      needsCheck: false,
+      sortConfidence: 1,
+      repeat: item.repeat,
+      repeatDay: item.repeatDay,
+      ...nextAfterDone({ ...item, repeat: item.repeat! }, now),
+    },
+  });
+  await prisma.item.update({ where: { id: item.id }, data: { repeatNextId: next.id } });
+  await syncReminder(next.id).catch((e) => console.error("next reminder not queued", e));
+}
+
 export async function snooze(user: User, id: string, minutes = 60) {
-  await loadVisible(user.id, id);
+  const item = await loadVisible(user.id, id);
   const remindAt = new Date(Date.now() + minutes * 60e3);
-  const updated = await prisma.item.update({ where: { id }, data: { remindAt, reminderSentAt: null } });
+  // Snoozed: it steps out of the way on Today and comes back on top when the reminder fires.
+  let focusOrder = item.focusOrder;
+  if (item.status === "today") {
+    const last = await prisma.item.aggregate({ where: { AND: [visibleTo(user.id), { status: "today" }] }, _max: { focusOrder: true } });
+    focusOrder = (last._max.focusOrder ?? 0) + 1;
+  }
+  const updated = await prisma.item.update({ where: { id }, data: { remindAt, focusOrder, reminderSentAt: null, needsCheck: false } });
   await syncReminder(id);
   return updated;
 }
@@ -73,6 +114,7 @@ export type ItemPatch = Partial<{
   aisle: Item["aisle"];
   store: string | null;
   qty: number;
+  repeat: Repeat | null;
 }>;
 
 export async function updateItem(user: User, id: string, patch: ItemPatch) {
@@ -117,6 +159,24 @@ export async function updateItem(user: User, id: string, patch: ItemPatch) {
   }
   // Only the owner can change who can see an item.
   if (patch.visibility && item.ownerId === user.id) data.visibility = patch.visibility;
+  if (patch.repeat !== undefined) {
+    data.repeat = patch.repeat;
+    data.repeatDay = null;
+    if (patch.repeat) {
+      const now = new Date();
+      const cur = {
+        dueAt: patch.dueAt !== undefined ? (data.dueAt as Date | null) : item.dueAt,
+        remindAt: patch.remindAt !== undefined ? (data.remindAt as Date | null) : item.remindAt,
+      };
+      const first = firstDate(cur, patch.repeat, now);
+      data.dueAt = first.dueAt;
+      data.remindAt = first.remindAt;
+      if (first.remindAt?.getTime() !== item.remindAt?.getTime()) data.reminderSentAt = null;
+      data.repeatDay = anchorDay(first, patch.repeat, now);
+    }
+  } else if (item.repeatDay && (patch.dueAt || patch.remindAt)) {
+    data.repeatDay = anchorDay({ dueAt: (data.dueAt as Date) ?? item.dueAt, remindAt: (data.remindAt as Date) ?? item.remindAt }, item.repeat!, new Date());
+  }
   let notifyAssignee: string | null = null;
   if (patch.assigneeId !== undefined) {
     if (patch.assigneeId) {
@@ -125,7 +185,11 @@ export async function updateItem(user: User, id: string, patch: ItemPatch) {
       if (patch.assigneeId !== item.assigneeId && patch.assigneeId !== user.id) notifyAssignee = patch.assigneeId;
     }
     data.assigneeId = patch.assigneeId;
+    // Handing something over puts it in their Inbox, not straight onto their Today.
+    if (item.status === "today" && notifyAssignee && !patch.status) Object.assign(data, { status: "inbox", focusOrder: null, todayReason: null });
   }
+  // An idea or note isn't something to do today.
+  if ((patch.kind === "idea" || patch.kind === "note") && item.status === "today" && !patch.status) Object.assign(data, { status: "inbox", focusOrder: null, todayReason: null });
   if (patch.status) {
     data.status = patch.status;
     if (patch.status === "done") {
@@ -134,23 +198,34 @@ export async function updateItem(user: User, id: string, patch: ItemPatch) {
     if (patch.status === "today") {
       data.todayDate = keyToDbDate(dateKey(new Date()));
       if (!item.assigneeId && patch.assigneeId === undefined) data.assigneeId = user.id;
-      const last = await prisma.item.aggregate({ where: { AND: [visibleTo(user.id), { status: "today" }] }, _max: { focusOrder: true } });
-      data.focusOrder = (last._max.focusOrder ?? 0) + 1;
+      const order = await prisma.item.aggregate({ where: { AND: [visibleTo(user.id), { status: "today" }] }, _max: { focusOrder: true }, _min: { focusOrder: true } });
+      // Undoing Done puts it back on top; anything new goes to the end.
+      data.focusOrder = item.status === "done" ? (order._min.focusOrder ?? 1) - 1 : (order._max.focusOrder ?? 0) + 1;
     }
     if (patch.status === "inbox" || patch.status === "dropped") data.focusOrder = null;
-    // Unticking a shopping row puts it back on the list.
-    if (patch.status === "inbox" && item.status === "done") {
+    // Undoing Done (or unticking a shopping row) reopens it.
+    if (item.status === "done") {
       data.doneAt = null;
       data.doneById = null;
       data.clearedAt = null;
+      data.repeatNextId = null;
     }
   }
   if (Object.keys(data).length) data.needsCheck = false;
   const updated = await prisma.item.update({ where: { id }, data });
-  if (patch.remindAt !== undefined || patch.status) await syncReminder(id);
+  if (item.status === "done" && patch.status && item.repeatNextId) await removeUnusedNext(item.repeatNextId);
+  if (data.remindAt !== undefined || data.status) await syncReminder(id);
   if (patch.status === "inbox" && item.status === "done" && item.shopping) await bumpOnUntick(updated.id);
   if (notifyAssignee) await pushToUser(notifyAssignee, { title: `From ${user.name}: ${updated.title}`, url: "/inbox", tag: `assign-${id}` });
   return updated;
+}
+
+/** Undoing Done on a repeating item takes back the next occurrence, unless it has been started on already. */
+async function removeUnusedNext(nextId: string) {
+  const next = await prisma.item.findUnique({ where: { id: nextId } });
+  if (!next || next.status !== "inbox") return;
+  await prisma.item.update({ where: { id: nextId }, data: { status: "dropped", remindAt: null } });
+  await syncReminder(nextId);
 }
 
 /** Untick merges back into an unticked duplicate, if one was added meanwhile ("milk" + "milk" -> "milk ×2"). */

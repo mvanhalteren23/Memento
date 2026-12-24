@@ -4,7 +4,10 @@
  *
  * DATABASE_URL points at a closed port here, so any database call would fail with a 500.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The session helper needs a real Next request; here it simply finds nobody signed in.
+vi.mock("@/auth", () => ({ auth: async () => null, handlers: {}, signIn: async () => {}, signOut: async () => {} }));
 
 process.env.DATABASE_URL = "postgresql://nobody:nothing@127.0.0.1:9/none?connect_timeout=1";
 process.env.GOOGLE_SCRIPT_TOKEN = "test-script-token-0123456789abcdef";
@@ -26,6 +29,7 @@ describe("server gating (no database)", async () => {
     outbox: (await import("@/app/api/calendar/outbox/route")).GET,
     messages: (await import("@/app/api/ingest/messages/route")).POST,
     focus: (await import("@/app/api/android/focus/route")).GET,
+    focusAction: (await import("@/app/api/android/focus/action/route")).POST,
     me: (await import("@/app/api/android/me/route")).GET,
     captures: (await import("@/app/api/captures/route")).POST,
     asks: (await import("@/app/api/ingest/asks/route")).POST,
@@ -52,6 +56,7 @@ describe("server gating (no database)", async () => {
     for (const auth of [null, "Bearer nope", "Bearer mdt1_short", `Bearer mdt1_${"x".repeat(42)}!`, "Bearer test-script-token-0123456789abcdef"]) {
       expect((await routes.messages(req("/api/ingest/messages", auth, { messages: [] }))).status).toBe(401);
       expect((await routes.focus(req("/api/android/focus", auth))).status).toBe(401);
+      expect((await routes.focusAction(req("/api/android/focus/action", auth, { action: "done" }))).status).toBe(401);
       expect((await routes.me(req("/api/android/me", auth))).status).toBe(401);
       if (auth) expect((await routes.captures(req("/api/captures", auth, { clientId: "c1", text: "x" }))).status).toBe(401);
       expect((await routes.places(req("/api/android/places", auth))).status).toBe(401);
@@ -75,6 +80,7 @@ describe("server gating (no database)", async () => {
       ["build order", (await import("@/app/api/build/projects/[id]/order/route")).PATCH(req("/api/build/projects/x/order", null, { ids: ["a"] }), ctx)],
       ["build push", (await import("@/app/api/build/projects/[id]/push/route")).POST(req("/api/build/projects/x/push", null, { ids: ["a"] }), ctx)],
       ["prompt PATCH", (await import("@/app/api/build/prompts/[id]/route")).PATCH(req("/api/build/prompts/x", null, { title: "t" }), ctx)],
+      ["suggestion restore", (await import("@/app/api/suggestions/[id]/restore/route")).POST(req("/api/suggestions/x/restore", null, {}), ctx)],
       ["done", (await import("@/app/api/items/[id]/done/route")).POST(req("/api/items/x/done", null, {}), ctx)],
     ];
     for (const [name, p] of checks) expect([name, (await p).status]).toEqual([name, 401]);

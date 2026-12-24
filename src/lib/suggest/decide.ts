@@ -76,6 +76,13 @@ export async function dismissSuggestion(user: User, id: string) {
   return { ok: true };
 }
 
+/** Undo a Dismiss: the suggestion waits again. Accepted ones are left alone. */
+export async function restoreSuggestion(user: User, id: string) {
+  const res = await prisma.suggestion.updateMany({ where: { id, userId: user.id, status: "dismissed" }, data: { status: "pending", decidedAt: null } });
+  if (res.count === 0) throw new HttpError(404, "Not found");
+  return { ok: true };
+}
+
 /**
  * Pending suggestions, with the target item for "Looks done?" ones. Close suggestions whose
  * item was finished some other way are left out (and quietly dismissed).

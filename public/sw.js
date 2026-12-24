@@ -1,5 +1,5 @@
 /* Memento service worker: app shell cache, web push, notification actions. */
-const CACHE = "memento-v1";
+const CACHE = "memento-v2";
 const SHELL = ["/", "/inbox", "/home", "/vault", "/icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -71,7 +71,12 @@ self.addEventListener("notificationclick", (e) => {
   const { url, itemId } = n.data || {};
   n.close();
   if (itemId && (e.action === "done" || e.action === "snooze")) {
-    e.waitUntil(fetch(`/api/items/${itemId}/${e.action}`, { method: "POST", credentials: "include" }).catch(() => {}));
+    // If it can't be sent, say so (a silent failure looks finished but isn't).
+    const failed = () =>
+      self.registration.showNotification(n.title, { body: `Couldn't ${e.action === "done" ? "mark it done" : "snooze it"}. Tap to open.`, icon: "/icons/icon-192.png", data: { url: "/" }, actions: [] });
+    e.waitUntil(
+      fetch(`/api/items/${itemId}/${e.action}`, { method: "POST", credentials: "include" }).then((r) => (r.ok || r.status === 404 ? undefined : failed()), failed),
+    );
     return;
   }
   e.waitUntil(

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { updateItem } from "@/lib/items";
+import { REPEATS } from "@/lib/repeat";
 import { apiUser, HttpError, route } from "@/lib/session";
 
 const Patch = z
@@ -21,6 +22,7 @@ const Patch = z
     aisle: z.enum(["produce", "dairy_eggs", "meat_fish", "bakery", "pantry", "frozen", "drinks", "household", "personal_care", "other"]).nullable(),
     store: z.string().max(40).nullable(),
     qty: z.number().int().min(1).max(99),
+    repeat: z.enum(REPEATS).nullable(),
   })
   .partial();
 

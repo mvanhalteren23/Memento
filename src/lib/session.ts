@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { prisma } from "./db";
@@ -5,15 +6,18 @@ import { deviceUser, hasBearer } from "./devices";
 import { isAllowed } from "./env";
 import { HttpError } from "./http";
 
-/** The signed-in user, re-checked against the allowlist on every request (so removal is immediate). */
-export async function currentUser() {
+/**
+ * The signed-in user, re-checked against the allowlist on every request (so removal is immediate).
+ * cache(): the layout and the page share one lookup per request.
+ */
+export const currentUser = cache(async () => {
   const session = await auth();
   const id = (session?.user as { id?: string } | undefined)?.id;
   if (!id) return null;
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user || !isAllowed(user.email)) return null;
   return user;
-}
+});
 
 export async function requireUser() {
   const user = await currentUser();
@@ -52,7 +56,7 @@ export function route<A extends unknown[]>(fn: (...args: A) => Promise<Response>
 }
 
 /** Everyone else on the allowlist (for the "For Naomi" / "For Matt" toggle). */
-export async function otherUsers(userId: string) {
+export const otherUsers = cache(async (userId: string) => {
   const users = await prisma.user.findMany({ where: { id: { not: userId } }, orderBy: { createdAt: "asc" } });
   return users.filter((u) => isAllowed(u.email));
-}
+});

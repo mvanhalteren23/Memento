@@ -164,6 +164,15 @@ model Capture {
   @@index([sortState])
 }
 
+enum Repeat {
+  daily
+  weekdays
+  weekly
+  biweekly
+  monthly
+  yearly
+}
+
 model Item {
   id              String        @id @default(cuid())
   ownerId         String
@@ -215,6 +224,10 @@ model Item {
   place           Place?        @relation(fields: [placeId], references: [id], onDelete: SetNull)
   placeTrigger    PlaceTrigger?
   placeName       String?
+  /// Repeating to-dos: how often, the day of the month to aim for, and (once done) the occurrence that was created next.
+  repeat          Repeat?
+  repeatDay       Int?
+  repeatNextId    String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
   doneAt          DateTime?
@@ -228,6 +241,7 @@ model Item {
   @@index([ownerId, sourceThreadId])
   @@index([placeId])
   @@index([kind, status])
+  @@index([status, doneAt])
 }
 
 model Project {

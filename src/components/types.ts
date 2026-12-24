@@ -1,4 +1,11 @@
+import type { Repeat } from "@/lib/repeat";
+
 export type UIItem = {
+  projectId?: string | null;
+  repeat?: Repeat | null;
+  /** Gmail thread, for items accepted from an email. */
+  sourceThreadId?: string | null;
+  doneAt?: string | Date | null;
   id: string;
   title: string;
   body: string | null;
