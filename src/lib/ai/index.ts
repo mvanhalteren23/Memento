@@ -5,6 +5,7 @@ import { formatDay, formatTime } from "../time";
 import { buildClosePrompt, CLOSE_SCHEMA, CLOSE_SYSTEM, SentIn, TaskForClose } from "../suggest/close";
 import { buildMessagePrompt, MESSAGE_SCHEMA, MESSAGE_SYSTEM, MessageIn } from "../suggest/message";
 import { AI_DRAFT_MODEL, AI_SORT_MODEL } from "../env";
+import { buildSplitPrompt, SPLIT_SCHEMA, SPLIT_SYSTEM } from "../build/split";
 import { ASKS_SCHEMA, ASKS_SYSTEM, buildAskPrompt, SentAsk } from "../suggest/asks";
 import { structured } from "./client";
 import { DRAFT_SCHEMA, DRAFT_SYSTEM, RERANK_SCHEMA, RERANK_SYSTEM, SORT_SCHEMA, SORT_SYSTEM, sortUser } from "./prompts";
@@ -121,4 +122,18 @@ export async function aiJudgeAsks(sent: SentAsk, now: Date): Promise<unknown> {
     maxTokens: 400,
   });
   return out.asks;
+}
+
+/** Build Queue: split a pasted block of ideas into clean Claude Code prompts. Raw; normalizeSplit() cleans it. */
+export async function aiSplitBuild(project: string, pasted: string): Promise<unknown> {
+  const { text } = buildSplitPrompt(project, pasted);
+  const out = await structured<{ prompts: unknown }>({
+    model: AI_DRAFT_MODEL(),
+    system: SPLIT_SYSTEM,
+    user: text,
+    name: "build_prompts",
+    schema: SPLIT_SCHEMA,
+    maxTokens: 6000,
+  });
+  return out.prompts;
 }
