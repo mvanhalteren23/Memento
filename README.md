@@ -128,8 +128,9 @@ Email-based tasks never go straight into the Inbox. They wait under **Inbox → 
 ### 7. Android app (Pixel)
 
 The Android app is the same Memento web app, opened full-screen through Chrome (a "Trusted Web Activity"), plus a few things only an app can do:
-- **Instant capture**: a Quick Settings tile, a home-screen widget (mic button + what's first on Today), and a "Memento Capture" icon for Pixel Quick Tap. It starts listening right away; you can type instead, and you can Share text to it. Captures made offline wait on the phone and send later.
-- **Tasks from texts** (Matt's phone only, off until you turn it on): reads new one-on-one Google Messages and WhatsApp chats from their notifications. Texts from Naomi go straight into your Inbox (a texted list becomes separate items, tagged "from Naomi"). Real asks from anyone else go to **Suggested**, like email. Group chats, your own messages, codes, bank alerts and short-code senders are never sent.
+- **Instant capture**: a Quick Settings tile, a home-screen widget (mic button + what's first on Today), and a "Memento Capture" icon for Pixel Quick Tap. It opens a text box with the keyboard up: type, or tap 🎤 **on the keyboard** and talk for as long as you like (it keeps going through pauses). Prefer the old way? **Phone settings → Start listening automatically**. You can also Share text to it. Captures made offline wait on the phone, and text you didn't save is still there next time.
+- **Tasks from texts** (Matt's phone only, off until you turn it on): reads new one-on-one Google Messages and WhatsApp chats from their notifications. Texts from Naomi go straight into your Inbox (a texted list becomes separate items, tagged "from Naomi"). Real asks from anyone else go to **Suggested**, like email. Group chats, your own messages, codes, bank alerts and short-code senders are never sent. **Phone settings** shows whether it's working: the last message read, the last one skipped and why, and the last upload.
+- **Place reminders** (off until you turn it on in **Phone settings**): "when I'm at Costco, get dog food" buzzes when you arrive. Needs Location set to **Allow all the time**. Save a place from the item itself or under web **Settings → Places**.
 
 **Vercel (once):** set `ANDROID_PACKAGE_NAME` = `io.github.mvanhalteren23.memento` and `ANDROID_CERT_SHA256` = the fingerprint shown on the GitHub Release you install, then redeploy. Until then the app still works, with a thin address bar at the top.
 
@@ -159,6 +160,8 @@ Reminders now come from the **Memento** app rather than Chrome, so tell Zepp to 
 2. Open the app list (**Manage apps**), find **Memento** and switch it on.
 3. If nothing arrives: in Android **Settings → Notifications → Device & app notifications**, check **Zepp** has access, and in **Settings → Apps → Zepp → App battery usage** choose **Unrestricted**.
 4. Test it: Memento **Settings → Send a test**. The watch should buzz.
+
+**Capturing from the watch:** if a Zepp notification starts with `todo:` or `memento:`, the Memento app saves the rest (notification access needed). Other Zepp notifications are left alone.
 
 #### Release signing key (one time, on the Mac)
 Without these secrets, GitHub builds a **debug-signed** APK (named `…-DEBUG-SIGNED.apk`), always with the same debug key kept in GitHub's build cache (a weekly job keeps it from expiring once this is merged to `main`). If that cache is ever lost, the build says so, the key changes and the next update must be installed fresh. A release key avoids that for good.
@@ -237,6 +240,7 @@ CI (`.github/workflows/ci.yml`) starts Postgres, applies migrations, then runs t
 - `src/lib/capture.ts`: save, then sort (database access is injected so it can be tested).
 - `src/lib/capture-repo.ts`: the Prisma side of that.
 - `src/lib/sort.ts`: cleans up the AI output (kinds, follow-ups, confidence, dates).
+- `src/lib/repeat.ts`: repeating to-dos (next one on Done; missed ones move instead of piling up).
 - `src/lib/today/`: Today selection, rollover and drafting.
 - `src/lib/ai/`: all prompts and model calls.
 - `src/lib/visibility.ts`: who can see what.
@@ -251,7 +255,7 @@ CI (`.github/workflows/ci.yml`) starts Postgres, applies migrations, then runs t
 
 ## Roadmap (deferred, not built)
 
-- Zepp watch mini-app, and Gemini / Claude capture connectors.
+- Gemini / Claude capture connectors.
 
 ## Five-minute trial checklist (Pixel)
 

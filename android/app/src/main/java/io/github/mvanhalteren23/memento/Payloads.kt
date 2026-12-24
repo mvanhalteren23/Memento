@@ -55,6 +55,25 @@ object Payloads {
         return Focus(title, o.optInt("count", 0))
     }
 
+    /** Small "this happened" posts that must survive being offline: a path and its JSON body. */
+    data class Report(val path: String, val body: String)
+
+    fun placeFired(placeId: String, itemIds: List<String>, at: Long): Report =
+        Report("/api/android/places/fired", JSONObject().put("placeId", placeId).put("at", Instant.ofEpochMilli(at).toString()).put("itemIds", JSONArray(itemIds)).toString())
+
+    fun itemDone(itemId: String): Report = Report("/api/items/$itemId/done", "{}")
+
+    fun encodeReports(list: List<Report>): String {
+        val arr = JSONArray()
+        list.takeLast(MAX_QUEUE).forEach { arr.put(JSONObject().put("path", it.path).put("body", it.body)) }
+        return arr.toString()
+    }
+
+    fun decodeReports(s: String): List<Report> {
+        val arr = runCatching { JSONArray(s) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { o -> o.optString("path").takeIf { it.startsWith("/api/") }?.let { Report(it, o.optString("body")) } } }
+    }
+
     data class Me(val name: String, val role: String, val canSendMessages: Boolean, val partnerNames: Set<String>)
 
     fun me(body: String): Me? {

@@ -45,13 +45,79 @@ object Sync {
             }
             when {
                 res.ok || res.code == 400 -> {
-                    removeCapture(ctx, c.clientId) // 400 = malformed; retrying won't help
+                    if (res.code == 400) keepRejected(ctx, c) // retrying won't help, but it's never thrown away
+                    removeCapture(ctx, c.clientId)
                     Payloads.focus(res.body)?.let { saveFocus(ctx, it) }
                 }
                 res.code == 401 -> return Outcome.STOP // unlinked or revoked: keep it until linked again
                 else -> return Outcome.RETRY
             }
         }
+        return Outcome.DONE
+    }
+
+    private fun keepRejected(ctx: Context, c: Payloads.PendingCapture) = synchronized(lock) {
+        val prefs = Prefs(ctx)
+        prefs.rejectedCaptures = Payloads.encodeCaptures((Payloads.decodeCaptures(prefs.rejectedCaptures).filter { it.clientId != c.clientId } + c).takeLast(20))
+    }
+
+    fun queueReport(ctx: Context, r: Payloads.Report) = synchronized(lock) {
+        val prefs = Prefs(ctx)
+        prefs.reportQueue = Payloads.encodeReports(Payloads.decodeReports(prefs.reportQueue) + r)
+    }
+
+    /** Send queued "done" and "place fired" posts, oldest first. Refused ones are dropped (the item is gone). */
+    fun flushReports(ctx: Context): Outcome {
+        val token = SecureStore(ctx).token() ?: return Outcome.STOP
+        val api = Api(token)
+        for (r in Payloads.decodeReports(Prefs(ctx).reportQueue)) {
+            val res = try {
+                api.post(r.path, r.body)
+            } catch (e: Exception) {
+                return Outcome.RETRY
+            }
+            if (res.code == 401) return Outcome.STOP
+            if (!res.ok && res.code !in listOf(400, 404, 409)) return Outcome.RETRY
+            synchronized(lock) {
+                val prefs = Prefs(ctx)
+                prefs.reportQueue = Payloads.encodeReports(Payloads.decodeReports(prefs.reportQueue) - r)
+            }
+        }
+        return Outcome.DONE
+    }
+
+    /** Fetch the places with open reminders and have Android watch them. */
+    fun syncPlaces(ctx: Context): Outcome {
+        if (!Prefs(ctx).placesOn) return Outcome.DONE
+        // A "Done" still waiting to be sent would come straight back in the list: send it first.
+        flushReports(ctx).let { if (it != Outcome.DONE) return it }
+        val token = SecureStore(ctx).token() ?: return Outcome.STOP
+        val res = try {
+            Api(token).get("/api/android/places")
+        } catch (e: Exception) {
+            return Outcome.RETRY
+        }
+        if (!res.ok) return if (res.code == 401) Outcome.STOP else Outcome.RETRY
+        val places = Places.parse(res.body) ?: return Outcome.DONE
+        Prefs(ctx).places = Places.encode(places)
+        Geofences.register(ctx)
+        return Outcome.DONE
+    }
+
+    /** Names can change in Settings on the web (Naomi's contact name): pick that up. */
+    fun refreshMe(ctx: Context): Outcome {
+        val token = SecureStore(ctx).token() ?: return Outcome.STOP
+        val res = try {
+            Api(token).get("/api/android/me")
+        } catch (e: Exception) {
+            return Outcome.RETRY
+        }
+        if (!res.ok) return if (res.code == 401) Outcome.STOP else Outcome.RETRY
+        val me = Payloads.me(res.body) ?: return Outcome.DONE
+        val prefs = Prefs(ctx)
+        prefs.linkedName = me.name
+        prefs.role = me.role
+        prefs.partnerNames = me.partnerNames
         return Outcome.DONE
     }
 
@@ -70,23 +136,32 @@ object Sync {
             val res = try {
                 api.post("/api/ingest/messages", Payloads.messagesBody(batch))
             } catch (e: Exception) {
+                Prefs(ctx).noteUpload(0, "no connection, will try again")
                 return Outcome.RETRY
             }
             when {
                 res.ok -> {
                     val done = Payloads.doneIds(res.body)
                     removeMessages(ctx, done)
+                    Prefs(ctx).noteUpload(done.size, "sent")
                     Payloads.focus(res.body)?.let { saveFocus(ctx, it) }
                     if (done.size < batch.size) return Outcome.RETRY // some need another try later
                 }
-                res.code == 400 -> removeMessages(ctx, batch.map { it.id }.toSet())
+                res.code == 400 -> {
+                    removeMessages(ctx, batch.map { it.id }.toSet())
+                    Prefs(ctx).noteUpload(0, "refused by Memento")
+                }
                 res.code == 401 || res.code == 403 -> {
                     // Revoked, or not the owner's phone: drop the queue and stop reading.
                     synchronized(lock) { Prefs(ctx).messageQueue = "[]" }
                     if (res.code == 403) Prefs(ctx).messagesOn = false
+                    Prefs(ctx).noteUpload(0, "this phone is no longer connected")
                     return Outcome.STOP
                 }
-                else -> return Outcome.RETRY
+                else -> {
+                    Prefs(ctx).noteUpload(0, "Memento was busy (${res.code}), will try again")
+                    return Outcome.RETRY
+                }
             }
         }
     }

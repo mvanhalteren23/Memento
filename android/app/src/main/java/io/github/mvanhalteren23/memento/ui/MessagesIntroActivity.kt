@@ -32,7 +32,7 @@ class MessagesIntroActivity : ComponentActivity() {
             para("Switch \"Read messages\" off here any time, or turn off single apps. You can also remove notification access in Android Settings.")
             button("Turn on") {
                 prefs.introSeen = true
-                prefs.messagesOn = true
+                prefs.startReadingNow()
                 finish()
             }
             button("Not now") { finish() }

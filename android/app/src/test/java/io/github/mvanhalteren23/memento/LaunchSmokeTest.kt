@@ -38,6 +38,7 @@ class LaunchSmokeTest {
 
     // On a phone androidx.startup initialises WorkManager; Robolectric doesn't run startup providers.
     @Before fun workManager() {
+        SecureStore.testToken = null
         WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().setExecutor(SynchronousExecutor()).build())
     }
 
@@ -123,11 +124,64 @@ class LaunchSmokeTest {
 
     @Test fun captureActivityOpensForTypingAndSavesSharedText() {
         Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java).putExtra(CaptureActivity.EXTRA_TYPE, true)).setup()
-        Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java)).setup() // voice path
+        Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java)).setup()
+        assertNull(shadowOf(app).nextStartedActivity) // the keyboard opens, not the voice box…
+        Prefs(app).autoListen = true
+        Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java)).setup() // …unless switched on
+        Prefs(app).autoListen = false
         val share = Intent(Intent.ACTION_SEND).setClass(app, CaptureActivity::class.java).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Book the dentist")
         val a = Robolectric.buildActivity(CaptureActivity::class.java, share).setup().get()
         assertTrue(a.isFinishing)
         assertTrue(Payloads.decodeCaptures(Prefs(app).captureQueue).any { it.text == "Book the dentist" && it.source == "share" })
+    }
+
+    @Test fun unsavedTextIsThereNextTime() {
+        val first = Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java)).setup()
+        findEdit(first.get().window.decorView)!!.setText("half a thought")
+        first.pause().stop().destroy()
+        val again = Robolectric.buildActivity(CaptureActivity::class.java, Intent(app, CaptureActivity::class.java)).setup()
+        assertEquals("half a thought", findEdit(again.get().window.decorView)!!.text.toString())
+        findButton(again.get().window.decorView, "Save")!!.performClick()
+        again.pause().stop()
+        assertNull(Prefs(app).captureDraft)
+        assertTrue(Payloads.decodeCaptures(Prefs(app).captureQueue).any { it.text == "half a thought" })
+    }
+
+    @Test fun placeReminderShowsOnceThenDoneStopsIt() {
+        val prefs = Prefs(app)
+        prefs.placesOn = true
+        prefs.places = """{"places":[{"id":"p1","name":"Costco","lat":49.7,"lng":-123.1,"radiusM":150,"items":[{"id":"i1","title":"Dog food","trigger":"arrive"}]}]}"""
+        val nm = app.getSystemService(android.app.NotificationManager::class.java)
+        assertEquals(emptyList<String>(), Geofences.fire(app, "p1", leaving = true))
+        assertEquals(listOf("i1"), Geofences.fire(app, "p1", leaving = false))
+        assertEquals(emptyList<String>(), Geofences.fire(app, "p1", leaving = false)) // edge wobble
+        val n = shadowOf(nm).allNotifications.single()
+        assertEquals("Dog food", n.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        assertEquals(listOf("Done", "Next visit"), n.actions.map { it.title.toString() })
+        PlaceActionReceiver().onReceive(app, Intent(PlaceActionReceiver.DONE).putExtra("tag", "place-p1").putExtra("itemId", "i1"))
+        assertEquals(0, shadowOf(nm).allNotifications.size)
+        assertEquals(emptyList<Places.Place>(), Geofences.stored(app))
+        assertTrue(Payloads.decodeReports(prefs.reportQueue).any { it.path == "/api/items/i1/done" })
+    }
+
+    @Test fun restartAndUpdateDontCrash() {
+        Prefs(app).placesOn = true
+        BootReceiver().onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        GeofenceReceiver().onReceive(app, Intent(app, GeofenceReceiver::class.java))
+    }
+
+    @Test fun reconnectingKeepsTheTimeReadingWasTurnedOn() {
+        val prefs = Prefs(app)
+        val hourAgo = System.currentTimeMillis() - 3_600_000
+        prefs.listenerConnectedAt = hourAgo
+        Robolectric.setupService(MessageListener::class.java).onListenerConnected()
+        assertEquals(hourAgo, prefs.listenerConnectedAt)
+    }
+
+    private fun findEdit(v: android.view.View): android.widget.EditText? {
+        if (v is android.widget.EditText) return v
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) findEdit(v.getChildAt(i))?.let { return it }
+        return null
     }
 
     @Test fun linkActivityRejectsBadLinksWithoutCrashing() {
@@ -139,7 +193,16 @@ class LaunchSmokeTest {
         Robolectric.buildActivity(PhoneSettingsActivity::class.java).setup()
         Prefs(app).linkedName = "Matt"
         Prefs(app).role = "owner"
-        Robolectric.buildActivity(PhoneSettingsActivity::class.java).setup()
+        SecureStore.testToken = "mdt1_" + "A".repeat(43)
+        Prefs(app).startReadingNow()
+        Prefs(app).placesOn = true
+        Prefs(app).noteFound("whatsapp", 2)
+        Prefs(app).noteSkipped("group chat")
+        Prefs(app).noteUpload(2, "sent")
+        assertEquals(Prefs.Stats(2, 1, 2), Prefs(app).stats())
+        val screen = allText(Robolectric.buildActivity(PhoneSettingsActivity::class.java).setup().get().window.decorView)
+        for (t in listOf("Connected as Matt", "Read messages", "Place reminders", "Allow location", "Zepp")) assertTrue("$t missing in: $screen", screen.contains(t))
+        SecureStore.testToken = null
         Robolectric.buildActivity(MessagesIntroActivity::class.java).setup()
     }
 
@@ -149,6 +212,12 @@ class LaunchSmokeTest {
         listener.onListenerConnected()
         assertTrue(Prefs(app).listenerConnectedAt <= System.currentTimeMillis())
         MementoWidgetReceiver()
+    }
+
+    private fun allText(v: android.view.View): String = when (v) {
+        is android.widget.TextView -> v.text.toString() + "\n"
+        is android.view.ViewGroup -> (0 until v.childCount).joinToString("") { allText(v.getChildAt(it)) }
+        else -> ""
     }
 
     private fun findButton(v: android.view.View, label: String): android.widget.Button? {

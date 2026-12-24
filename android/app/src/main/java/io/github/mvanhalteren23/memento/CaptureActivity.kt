@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -20,8 +21,9 @@ import io.github.mvanhalteren23.memento.ui.dp
 import java.util.UUID
 
 /**
- * Instant capture: opens straight into listening (Android speech recognition), with a text
- * fallback, and takes text shared from other apps. Everything is queued first and sent through
+ * Instant capture: a text box with the keyboard up. The keyboard's own microphone is the best way to
+ * talk (it doesn't stop at a pause); "Speak" uses Android's short voice box, and phone settings can
+ * make that open by itself. Also takes text shared from other apps. Everything is queued first and sent through
  * the normal capture pipeline (/api/captures) with a client id, so nothing is lost offline and
  * nothing is saved twice.
  *
@@ -32,13 +34,13 @@ class CaptureActivity : ComponentActivity() {
     private lateinit var input: EditText
     private lateinit var status: TextView
     private var source = "phone"
-    private var listenedOnce = false
+    private var saved = false
 
     private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val heard = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
         if (r.resultCode == RESULT_OK && !heard.isNullOrEmpty()) {
             source = "voice"
-            save(heard)
+            save(listOf(input.text.toString().trim(), heard).filter { it.isNotEmpty() }.joinToString(" "))
         } else {
             showKeyboard() // cancelled or nothing heard: type instead
         }
@@ -57,9 +59,19 @@ class CaptureActivity : ComponentActivity() {
                 source = "share"
                 save(shared)
             }
-            savedInstanceState == null && intent?.getBooleanExtra(EXTRA_TYPE, false) != true -> startListening()
+            savedInstanceState == null && Prefs(this).autoListen && intent?.getBooleanExtra(EXTRA_TYPE, false) != true -> startListening()
             else -> showKeyboard()
         }
+        if (shared == null && savedInstanceState == null) Prefs(this).captureDraft?.let {
+            input.setText(it)
+            input.setSelection(input.text.length)
+        }
+    }
+
+    /** Tapping outside the box, or a phone call, must not lose what was typed: it's there next time. */
+    override fun onStop() {
+        super.onStop()
+        if (!saved) Prefs(this).captureDraft = input.text.toString().trim().ifEmpty { null }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -118,7 +130,6 @@ class CaptureActivity : ComponentActivity() {
             .putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.capture_prompt))
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try {
-            listenedOnce = true
             listen.launch(i)
         } catch (e: ActivityNotFoundException) {
             status.text = getString(R.string.capture_no_speech)
@@ -128,7 +139,9 @@ class CaptureActivity : ComponentActivity() {
 
     private fun showKeyboard() {
         input.requestFocus()
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        @Suppress("DEPRECATION") // ADJUST_RESIZE keeps the Save button above the keyboard in this dialog window
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        input.postDelayed({ getSystemService(InputMethodManager::class.java)?.showSoftInput(input, 0) }, 150)
     }
 
     private fun save(raw: String) {
@@ -137,6 +150,8 @@ class CaptureActivity : ComponentActivity() {
             showKeyboard()
             return
         }
+        saved = true
+        if (source != "share") Prefs(this).captureDraft = null
         Sync.queueCapture(this, Payloads.PendingCapture(UUID.randomUUID().toString(), text, source, System.currentTimeMillis()))
         Work.flushCaptures(this)
         val linked = SecureStore(this).token() != null
@@ -150,7 +165,7 @@ class CaptureActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Open with the keyboard instead of the microphone. */
+        /** Open with the keyboard even if "Start listening automatically" is on. */
         const val EXTRA_TYPE = "type"
     }
 }

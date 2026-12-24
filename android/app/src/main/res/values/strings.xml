@@ -8,7 +8,7 @@
     <string name="widget_description">Capture with one tap and see what\'s first on Today</string>
     <string name="listener_label">Memento: tasks from your texts</string>
     <string name="capture_title">What\'s on your mind?</string>
-    <string name="capture_hint">Type it, or tap Speak</string>
+    <string name="capture_hint">Type, or tap 🎤 on your keyboard and talk</string>
     <string name="capture_prompt">What should Memento remember?</string>
     <string name="capture_speak">Speak</string>
     <string name="capture_save">Save</string>

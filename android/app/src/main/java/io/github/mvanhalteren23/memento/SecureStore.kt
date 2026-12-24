@@ -18,6 +18,7 @@ class SecureStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("memento_secure", Context.MODE_PRIVATE)
 
     fun token(): String? {
+        testToken?.let { return it }
         val stored = prefs.getString(KEY, null) ?: return null
         return try {
             val raw = Base64.decode(stored, Base64.NO_WRAP)
@@ -54,10 +55,12 @@ class SecureStore(context: Context) {
         return gen.generateKey()
     }
 
-    private companion object {
-        const val KEY = "device_token"
-        const val ALIAS = "memento_device_token_key"
-        const val TRANSFORM = "AES/GCM/NoPadding"
-        const val IV_LEN = 12
+    internal companion object {
+        /** JVM tests only: there is no Android Keystore there. */
+        internal var testToken: String? = null
+        private const val KEY = "device_token"
+        private const val ALIAS = "memento_device_token_key"
+        private const val TRANSFORM = "AES/GCM/NoPadding"
+        private const val IV_LEN = 12
     }
 }

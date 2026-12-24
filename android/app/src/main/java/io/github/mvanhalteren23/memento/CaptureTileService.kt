@@ -7,7 +7,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
-/** Quick Settings tile: one tap opens capture, already listening. */
+/** Quick Settings tile: one tap opens capture. */
 class CaptureTileService : TileService() {
     override fun onStartListening() {
         qsTile?.apply {
