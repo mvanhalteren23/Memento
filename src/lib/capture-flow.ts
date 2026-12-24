@@ -19,7 +19,8 @@ export async function captureAndSort(input: CaptureInput, senderName: string, ca
     // Queue the placeholder's reminder straight away, in case sorting fails.
     const placeholder = await prisma.item.findFirst({ where: { captureId: capture.id } });
     after(async () => {
-      if (placeholder?.remindAt) await syncReminder(placeholder.id);
+      // A reminder-queue hiccup must not stop the sort (the daily job queues it again).
+      if (placeholder?.remindAt) await syncReminder(placeholder.id).catch((e) => console.error("reminder not queued", e));
       await runSort(capture.id);
       if (input.forUserId && input.forUserId !== input.userId) {
         await pushToUser(input.forUserId, {
@@ -36,6 +37,25 @@ export async function captureAndSort(input: CaptureInput, senderName: string, ca
 
 export async function runSort(captureId: string) {
   const res = await sortCapture(prismaCaptureRepo, aiSort, captureId);
-  for (const id of res.itemIds) await syncReminder(id);
+  for (const id of res.itemIds) await syncReminder(id).catch((e) => console.error("reminder not queued", e));
   return res;
+}
+
+/**
+ * Sort captures the AI missed (it was down, or the server stopped mid-way). Runs in the background
+ * when the Inbox opens, since the database is awake then anyway, and in the daily job.
+ */
+export async function retryUnsorted(where: { userId?: string }, opts: { take: number; until: number }, now = new Date()) {
+  const failed = await prisma.capture.findMany({
+    where: { ...where, sortState: { in: ["failed", "pending"] }, sortTries: { lt: 5 }, capturedAt: { lt: new Date(now.getTime() - 3 * 60e3) } },
+    select: { id: true },
+    orderBy: { capturedAt: "desc" },
+    take: opts.take,
+  });
+  let ok = 0;
+  for (const c of failed) {
+    if (Date.now() > opts.until) break;
+    if ((await runSort(c.id)).ok) ok++;
+  }
+  return { ok, found: failed.length };
 }

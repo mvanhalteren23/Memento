@@ -4,16 +4,19 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, buzz } from "@/components/api";
 import { whenLabel } from "@/components/format";
+import { useToast } from "@/components/Toast";
 import type { UIItem } from "@/components/types";
 
-/** Breakfast review: keep / swap / drop each pick, add from inbox, save. Under a minute. */
+/** Breakfast review: everything stays unless you swap it or say "Not today". Under a minute. */
 export function ReviewClient({
   today,
   inbox,
   meId,
   suggestions = 0,
   looksDone = 0,
+  stillWaiting = [],
 }: {
+  stillWaiting?: { id: string; line: string }[];
   today: UIItem[];
   inbox: UIItem[];
   meId: string;
@@ -24,10 +27,14 @@ export function ReviewClient({
   const [drawer, setDrawer] = useState<{ replace?: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const router = useRouter();
+  const toast = useToast();
   const available = inbox.filter((i) => !list.some((l) => l.id === i.id));
 
-  function drop(id: string) {
-    setList((l) => l.filter((x) => x.id !== id));
+  /** Off today's list only; the item goes back to the Inbox when the list is saved. */
+  function notToday(item: UIItem) {
+    const before = list;
+    setList((l) => l.filter((x) => x.id !== item.id));
+    toast("Back to the inbox", { label: "Undo", run: () => setList(before) });
   }
   function add(item: UIItem) {
     setList((l) => {
@@ -38,7 +45,13 @@ export function ReviewClient({
   }
   async function save() {
     setSaving(true);
-    await api("/api/today/review", { method: "POST", json: { ids: list.map((i) => i.id) } });
+    try {
+      await api("/api/today/review", { method: "POST", json: { ids: list.map((i) => i.id), nudged: stillWaiting.map((w) => w.id) } });
+    } catch {
+      setSaving(false);
+      toast("That didn't save. Try again in a moment.");
+      return;
+    }
     buzz(40);
     router.push("/");
     router.refresh();
@@ -53,6 +66,15 @@ export function ReviewClient({
           {looksDone > 0 ? ` (${looksDone} look${looksDone === 1 ? "s" : ""} done)` : ""} →
         </Link>
       )}
+      {stillWaiting.length > 0 && (
+        <section aria-label="Still waiting" style={{ marginBottom: 16 }}>
+          {stillWaiting.map((w) => (
+            <p key={w.id} className="muted" style={{ margin: "4px 0" }}>
+              {w.line}
+            </p>
+          ))}
+        </section>
+      )}
       <div className="list">
         {list.map((i) => (
           <div key={i.id} className="row" style={{ flexWrap: "wrap" }}>
@@ -65,14 +87,11 @@ export function ReviewClient({
               </div>
             </div>
             <div className="chips">
-              <button className="chip on" aria-label="Keep">
-                Keep
-              </button>
               <button className="chip" onClick={() => setDrawer({ replace: i.id })}>
                 Swap
               </button>
-              <button className="chip" onClick={() => drop(i.id)}>
-                Drop
+              <button className="chip" onClick={() => notToday(i)}>
+                Not today
               </button>
             </div>
           </div>
@@ -84,7 +103,7 @@ export function ReviewClient({
           Add from inbox
         </button>
         <button className="btn primary send" onClick={save} disabled={saving}>
-          Looks good
+          {saving ? "Saving…" : "Looks good"}
         </button>
       </div>
 

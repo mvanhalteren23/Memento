@@ -111,7 +111,9 @@ export function parseWhen(text: string, now: Date): When {
 
   // Bare hours without am/pm: 1-6 means afternoon, 7-11 morning; "tonight at 9" means 21:00.
   if (!explicitMeridiem && hour >= 1 && hour <= 11) {
-    if (isTonight || /\b(evening|afternoon)\b/.test(t)) hour += 12;
+    // "every morning at 8", said in the afternoon, is still 8 a.m.
+    if (/\bmornings?\b/.test(t)) explicitMeridiem = true;
+    else if (isTonight || /\b(evening|afternoon|night)s?\b/.test(t)) hour += 12;
     else if (hour <= 6) hour += 12;
   }
 

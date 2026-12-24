@@ -6,6 +6,14 @@
     <!-- Web-push reminders shown through the app (TWA notification delegation), Android 13+. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Place reminders (off until turned on in phone settings). Android watches the places; the app never reads or sends a location. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+
     <queries>
         <intent>
             <action android:name="android.support.customtabs.action.CustomTabsService" />
@@ -128,7 +136,7 @@
                 android:resource="@xml/filepaths" />
         </provider>
 
-        <!-- Instant capture: voice first, text fallback, and Share -> Memento. -->
+        <!-- Instant capture: a text box with the keyboard up, and Share -> Memento. -->
         <activity
             android:name=".CaptureActivity"
             android:exported="true"
@@ -204,6 +212,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/memento_widget_info" />
+        </receiver>
+
+        <!-- Place reminders. Not exported: only Android / Google Play services and our own notifications reach them. -->
+        <receiver android:name=".GeofenceReceiver" android:exported="false" />
+        <receiver android:name=".PlaceActionReceiver" android:exported="false" />
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
         </receiver>
 
         <!-- Messages / WhatsApp notifications. Only does anything after Matt grants notification

@@ -14,7 +14,7 @@ import { applyAiOrder, Candidate, eligible, scoreCandidate, selectToday } from "
 /** Build (or rebuild) a user's Today for a given day. Returns the ids placed on Today. */
 export async function draftToday(user: User, todayKey: DateKey = dateKey(new Date()), opts: { useAi?: boolean } = {}) {
   const rows = await prisma.item.findMany({
-    where: { AND: [visibleTo(user.id), { status: { in: ["inbox", "today"] }, kind: { in: ["todo", "followup"] } }] },
+    where: { AND: [visibleTo(user.id), { status: { in: ["inbox", "today"] }, kind: { in: ["todo", "followup"] }, shopping: false }] },
     include: { owner: { select: { name: true } } },
     take: 500,
   });
@@ -71,7 +71,7 @@ export async function draftToday(user: User, todayKey: DateKey = dateKey(new Dat
 /** Pool for the review screen's "add from inbox" drawer. */
 export async function inboxForReview(userId: string) {
   return prisma.item.findMany({
-    where: { AND: [visibleTo(userId), { status: "inbox", kind: { in: ["todo", "followup"] } }, { OR: [{ assigneeId: null }, { assigneeId: userId }] }] },
+    where: { AND: [visibleTo(userId), { status: "inbox", kind: { in: ["todo", "followup"] }, shopping: false }, { OR: [{ assigneeId: null }, { assigneeId: userId }] }] },
     orderBy: { createdAt: "desc" },
     take: 40,
   });

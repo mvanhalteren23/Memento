@@ -22,6 +22,8 @@ export type PendingCapture = {
   forUserId?: string | null;
   shared?: boolean;
   capturedAt: string;
+  /** e.g. { shopping: true } from the Shopping view's quick add. */
+  context?: Record<string, unknown>;
 };
 
 const KEY = "memento.pending";
@@ -36,6 +38,13 @@ function read(): PendingCapture[] {
 function write(list: PendingCapture[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
+  } catch {}
+}
+
+function setAside(c: PendingCapture) {
+  try {
+    const old = JSON.parse(localStorage.getItem("memento.rejected") ?? "[]");
+    localStorage.setItem("memento.rejected", JSON.stringify([...old, c].slice(-20)));
   } catch {}
 }
 
@@ -63,6 +72,8 @@ export async function flushQueue(): Promise<number> {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(c),
       });
+      // 400 = the server can never accept it (e.g. far too long): keep a copy aside instead of deleting it.
+      if (res.status === 400) setAside(c);
       if (res.ok || res.status === 400) write(read().filter((p) => p.clientId !== c.clientId));
       else break;
     }

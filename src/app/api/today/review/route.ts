@@ -6,7 +6,7 @@ import { mineForToday } from "@/lib/today/draft";
 import { visibleTo } from "@/lib/visibility";
 
 /** Breakfast review: the final list, in order. Everything else that was on Today goes back to the inbox. */
-const Body = z.object({ ids: z.array(z.string()).max(30) });
+const Body = z.object({ ids: z.array(z.string()).max(30), nudged: z.array(z.string()).max(30).optional() });
 
 export const POST = route(async (req: Request) => {
   const user = await apiUser();
@@ -17,6 +17,11 @@ export const POST = route(async (req: Request) => {
   if (allowed.length !== new Set(ids).size) throw new HttpError(404, "Not found");
   const date = keyToDbDate(dateKey(new Date()));
   await prisma.$transaction([
+    // "Still waiting on Dave" lines shown in this review: don't show them again.
+    prisma.item.updateMany({
+      where: { id: { in: parsed.data.nudged ?? [] }, kind: "waiting", nudgedAt: null, OR: [{ ownerId: user.id }, { assigneeId: user.id }] },
+      data: { nudgedAt: new Date() },
+    }),
     prisma.item.updateMany({
       where: { AND: [mineForToday(user.id), { status: "today", id: { notIn: ids } }] },
       data: { status: "inbox", focusOrder: null, todayReason: null },

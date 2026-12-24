@@ -9,5 +9,7 @@ export async function todayFocus(userId: string) {
     select: { id: true, title: true },
     take: 50,
   });
-  return { focus: items[0] ? { id: items[0].id, title: items[0].title } : null, count: items.length };
+  const first = items[0] ? { id: items[0].id, title: items[0].title, count: items.length } : null;
+  // `title` at the top level and `count` inside too: the watch app reads them there.
+  return { focus: first, title: first?.title ?? null, count: items.length };
 }

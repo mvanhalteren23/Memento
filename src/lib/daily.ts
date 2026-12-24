@@ -1,7 +1,8 @@
 import { prisma } from "./db";
-import { runSort } from "./capture-flow";
+import { retryUnsorted } from "./capture-flow";
 import { scheduleCall } from "./qstash";
-import { queueUpcomingReminders } from "./reminders";
+import { queueUpcomingReminders, syncReminder } from "./reminders";
+import { rollForward } from "./repeat";
 import { at, dateKey, keyToDbDate, weekdayOfKey } from "./time";
 import { draftToday } from "./today/draft";
 import { rolloverAll } from "./today/rollover-db";
@@ -10,7 +11,7 @@ import { isAllowed } from "./env";
 /**
  * The one daily job (Vercel Hobby cron, ~03:00-05:00 Pacific). Safe to run twice.
  * 1. Roll over yesterday's unfinished Today items.
- * 2. Retry captures whose AI sort failed.
+ * 2. Move missed repeating items to today's occurrence; retry captures whose AI sort failed.
  * 3. Draft Today for each user who has it on, and queue the 07:00 "list ready" push.
  * 4. Queue reminders due in the next 48h.
  * 5. Sundays: queue the weekly idea resurfacing for 09:00.
@@ -21,10 +22,11 @@ export async function runDaily(now = new Date()) {
 
   log.rolledOver = await rolloverAll(today);
 
-  const failed = await prisma.capture.findMany({ where: { sortState: { in: ["failed", "pending"] }, sortTries: { lt: 5 }, capturedAt: { lt: new Date(now.getTime() - 5 * 60e3) } }, select: { id: true }, take: 50 });
-  let resorted = 0;
-  for (const c of failed) if ((await runSort(c.id)).ok) resorted++;
-  log.resorted = `${resorted}/${failed.length}`;
+  log.repeats = await rollRepeats(now);
+
+  // Bounded: with the AI down, slow retries must not use up the job's 60 seconds before the draft.
+  const re = await retryUnsorted({}, { take: 50, until: Date.now() + 15_000 }, now);
+  log.resorted = `${re.ok}/${re.found}`;
 
   const users = (await prisma.user.findMany()).filter((u) => isAllowed(u.email));
   const drafted: string[] = [];
@@ -55,6 +57,26 @@ export async function runDaily(now = new Date()) {
     log.ideas = "queued";
   }
   return log;
+}
+
+/** Missed repeating items (yesterday's vitamins) move to their latest occurrence instead of piling up. */
+export async function rollRepeats(now = new Date()): Promise<number> {
+  const start = at(dateKey(now), 0);
+  const items = await prisma.item.findMany({
+    where: { repeat: { not: null }, status: { in: ["inbox", "today"] }, OR: [{ remindAt: { lt: start } }, { remindAt: null, dueAt: { lt: start } }] },
+    take: 500,
+  });
+  let moved = 0;
+  for (const i of items) {
+    const next = rollForward({ ...i, repeat: i.repeat! }, now);
+    if (!next) continue;
+    // A time that has already gone by today doesn't buzz at 5 in the morning.
+    const passed = next.remindAt && next.remindAt <= now;
+    await prisma.item.update({ where: { id: i.id }, data: { ...next, reminderSentAt: passed ? now : null } });
+    await syncReminder(i.id, now).catch((e) => console.error("repeat reminder not queued", e));
+    moved++;
+  }
+  return moved;
 }
 
 /** Pick 3 older ideas for the weekly resurfacing, least recently surfaced first. */

@@ -65,10 +65,11 @@ describe("normalizeSortItems", () => {
   });
 
   it("drops duplicate titles and caps the count", () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ title: i < 2 ? "Same" : `T${i}`, confidence: 0.9 }));
+    const many = Array.from({ length: 30 }, (_, i) => ({ title: i < 2 ? "Same" : `T${i}`, confidence: 0.9 }));
     const out = normalizeSortItems(many, ctx);
     expect(out.filter((i) => i.title === "Same")).toHaveLength(1);
-    expect(out.length).toBeLessThanOrEqual(10);
+    // A few minutes of dictation can hold up to MAX_ITEMS (20) separate items.
+    expect(out.length).toBeLessThanOrEqual(20);
   });
 
   it("drops a reminder the AI put in the past", () => {

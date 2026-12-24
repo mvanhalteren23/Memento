@@ -44,15 +44,18 @@ object MessageRules {
         object NotAChatApp : Drop("app")
         object AppOff : Drop("app off")
         object GroupSummary : Drop("summary")
-        object Group : Drop("group")
+        object Group : Drop("group chat")
         object Self : Drop("self")
         object Old : Drop("before listener connected")
         object Empty : Drop("empty")
-        object Media : Drop("media")
+        object Media : Drop("photo or voice message")
         object Code : Drop("verification code")
         object Bank : Drop("bank or 2fa alert")
         object ShortCode : Drop("short-code sender")
         object Seen : Drop("duplicate")
+
+        /** Reasons that explain "why isn't my text here?" (not reposts, summaries or Matt's own lines). */
+        val worthShowing: Boolean get() = this is Group || this is Code || this is Bank || this is ShortCode || this is Media
     }
 
     data class Result(val keep: List<Outgoing>, val dropped: List<Drop>)

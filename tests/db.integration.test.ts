@@ -15,7 +15,7 @@ describe.skipIf(!url)("database integration", async () => {
   const { saveCapture, sortCapture } = await import("@/lib/capture");
   const { visibleTo } = await import("@/lib/visibility");
   const { listItems, loadVisible, markDone, updateItem } = await import("@/lib/items");
-  const { searchVault } = await import("@/lib/vault");
+  const { searchEverything } = await import("@/lib/vault");
   const { draftToday, mineForToday } = await import("@/lib/today/draft");
   const { rolloverAll } = await import("@/lib/today/rollover-db");
   const { addDays, dateKey, keyToDbDate, zonedToUtc } = await import("@/lib/time");
@@ -124,9 +124,9 @@ describe.skipIf(!url)("database integration", async () => {
       const cap = await capture(uid, text);
       await prisma.item.updateMany({ where: { captureId: cap.id }, data: { kind: "idea" } });
     }
-    const hits = await searchVault(matt.id, "kart");
+    const hits = await searchEverything(matt.id, "kart");
     expect(hits.map((h) => h.body)).toEqual(["idea: ramps and jumps for the kart game"]);
-    expect((await searchVault(naomi.id, "kart")).map((h) => h.body)).toEqual(["idea: kart racing birthday party"]);
+    expect((await searchEverything(naomi.id, "kart")).map((h) => h.body)).toEqual(["idea: kart racing birthday party"]);
   });
 
   it("drafts Today, then rolls unfinished items back the next day", async () => {

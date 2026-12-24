@@ -7,7 +7,9 @@ import { whenLabel } from "@/components/format";
 import { EventStrip } from "@/components/EventStrip";
 import { ItemRow } from "@/components/ItemRow";
 import { ItemSheet } from "@/components/ItemSheet";
+import { ListClient } from "@/components/ListClient";
 import { useToast } from "@/components/Toast";
+import { useItemActions } from "@/components/useItemActions";
 import type { Person, ProjectRef, UIItem } from "@/components/types";
 
 type Ev = { id: string; title: string; start: Date | string; end: Date | string; allDay: boolean; location: string | null };
@@ -17,9 +19,13 @@ export function TodayClient({
   meId,
   drafted,
   events = [],
+  waiting = [],
+  doneToday = [],
   people,
   projects,
 }: {
+  waiting?: UIItem[];
+  doneToday?: UIItem[];
   items: UIItem[];
   meId: string;
   drafted: boolean;
@@ -32,22 +38,32 @@ export function TodayClient({
   const [drafting, setDrafting] = useState(false);
   const router = useRouter();
   const toast = useToast();
+  const { done, drop } = useItemActions(setList);
   useEffect(() => setList(items), [items]);
 
   const [focus, ...rest] = list;
 
-  async function done(i: UIItem) {
-    buzz(40);
-    setList((l) => l.filter((x) => x.id !== i.id));
-    await api(`/api/items/${i.id}/done`, { method: "POST" });
-    toast("Done");
-    router.refresh();
+  async function saveOrder(next: UIItem[]) {
+    try {
+      await api("/api/today/order", { method: "PATCH", json: { ids: next.map((x) => x.id) } });
+    } catch {
+      toast("Couldn't save the order. Try again in a moment.");
+    }
+  }
+  /** Not now: the focus item goes to the end of today's list, no reminder and no fuss. */
+  function notNow() {
+    const next = [...rest, focus];
+    setList(next);
+    buzz(15);
+    void saveOrder(next);
   }
   async function draftNow() {
     setDrafting(true);
     try {
       await api("/api/today", { method: "POST" });
       router.refresh();
+    } catch {
+      toast("Couldn't draft the list. Try again in a moment.");
     } finally {
       setDrafting(false);
     }
@@ -83,7 +99,7 @@ export function TodayClient({
     if (!dragging.current) return;
     dragging.current = null;
     buzz(10);
-    await api("/api/today/order", { method: "PATCH", json: { ids: list.map((x) => x.id) } });
+    await saveOrder(list);
   }
 
   return (
@@ -102,9 +118,9 @@ export function TodayClient({
         <>
           <section className="card focus" aria-label="Current focus">
             {focus.todayReason && <div className="reason">{focus.todayReason}</div>}
-            <div className="title" onClick={() => setOpen(focus)}>
+            <button className="title" onClick={() => setOpen(focus)}>
               {focus.title}
-            </div>
+            </button>
             <div className="muted small">
               {[focus.person, whenLabel(focus.dueAt, focus.remindAt), focus.owner && focus.owner.id !== meId ? `from ${focus.owner.name}` : null, focus.closeHint ? "reply sent — done?" : null]
                 .filter(Boolean)
@@ -113,6 +129,11 @@ export function TodayClient({
             <button className="btn primary done" onClick={() => done(focus)}>
               Done
             </button>
+            {rest.length > 0 && (
+              <button className="btn ghost small notnow" onClick={notNow}>
+                Not now
+              </button>
+            )}
           </section>
           {rest.length > 0 && <h2>Then</h2>}
           <div className="list" ref={rowsRef} onPointerMove={onDragMove} onPointerUp={onDragEnd} onPointerCancel={onDragEnd}>
@@ -139,7 +160,21 @@ export function TodayClient({
           </p>
         </>
       )}
-      {open && <ItemSheet item={open} meId={meId} people={people} projects={projects} onClose={() => setOpen(null)} onChanged={() => router.refresh()} />}
+      {waiting.length > 0 && (
+        <section className="waiting-list" aria-label="Waiting on">
+          <h2>Waiting on</h2>
+          <ListClient items={waiting} meId={meId} people={people} projects={projects} empty="" />
+        </section>
+      )}
+      {doneToday.length > 0 && (
+        <details className="more">
+          <summary>
+            Done today<span className="count">{doneToday.length}</span>
+          </summary>
+          <ListClient items={doneToday} meId={meId} people={people} projects={projects} empty="" />
+        </details>
+      )}
+      {open && <ItemSheet item={open} meId={meId} people={people} projects={projects} onClose={() => setOpen(null)} onChanged={() => router.refresh()} onDone={done} onDrop={drop} />}
     </main>
   );
 }

@@ -37,7 +37,7 @@ import io.github.mvanhalteren23.memento.R
 import io.github.mvanhalteren23.memento.Work
 
 /**
- * Home-screen widget: a mic button (opens capture, listening) and the current Today focus item
+ * Home-screen widget: a capture button and the current Today focus item
  * (tap to open Memento). The focus is cached on the phone; see Sync.refreshFocusIfUseful.
  */
 class MementoWidget : GlanceAppWidget() {

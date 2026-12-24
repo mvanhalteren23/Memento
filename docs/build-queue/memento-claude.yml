@@ -1,0 +1,88 @@
+# Memento Build Queue -> Claude Code.
+# Copy this file into the target repo as .github/workflows/memento-claude.yml (on its default
+# branch, or on the branch you set in Memento). Memento starts it with workflow_dispatch; one push
+# from Memento = one run = one pull request. See docs/build-queue/SETUP.md in the Memento repo.
+name: Memento Claude
+run-name: "Memento build ${{ inputs.run_id }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "The combined task from Memento's Build Queue"
+        required: true
+        type: string
+      run_id:
+        description: "Memento's id for this push (used for the branch and to find the PR)"
+        required: true
+        type: string
+      title:
+        description: "Pull request title"
+        required: false
+        type: string
+        default: "Memento build"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: memento-claude-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Make the work branch
+        id: branch
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          # The id comes from Memento; only allow a plain id in a branch name.
+          if ! printf '%s' "$RUN_ID" | grep -Eq '^[a-z0-9]{8,40}$'; then echo "bad run_id"; exit 1; fi
+          git config user.name "claude[bot]"
+          git config user.email "41898282+claude[bot]@users.noreply.github.com"
+          echo "base=$(git rev-parse --abbrev-ref HEAD)" >> "$GITHUB_OUTPUT"
+          echo "name=memento/run-$RUN_ID" >> "$GITHUB_OUTPUT"
+          git checkout -b "memento/run-$RUN_ID"
+
+      - name: Claude Code
+        # Pinned to v1.0.296 by commit. Update deliberately.
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          prompt: ${{ inputs.prompt }}
+          claude_args: >-
+            --max-turns 150
+            --allowedTools "Edit,MultiEdit,Write,Read,Glob,Grep,LS,TodoWrite,Bash(git add:*),Bash(git commit:*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(npm:*),Bash(npx:*),Bash(node:*),Bash(pnpm:*),Bash(yarn:*),Bash(python:*),Bash(python3:*),Bash(pip:*),Bash(pytest:*),Bash(go:*),Bash(cargo:*),Bash(make:*),Bash(./gradlew:*),Bash(ls:*),Bash(cat:*),Bash(mkdir:*)"
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+          TITLE: ${{ inputs.title }}
+          BASE: ${{ steps.branch.outputs.base }}
+          BRANCH: ${{ steps.branch.outputs.name }}
+        run: |
+          # Anything Claude left uncommitted goes in one last commit.
+          if [ -n "$(git status --porcelain)" ]; then git add -A && git commit -m "Memento build: remaining changes"; fi
+          if [ "$(git rev-list --count "origin/$BASE..HEAD")" = "0" ]; then
+            echo "::error::Claude made no changes, so there is no pull request."
+            exit 1
+          fi
+          git push origin "$BRANCH"
+          {
+            echo "Built by Claude Code from Memento's Build Queue."
+            echo ""
+            echo "Memento-Run: $RUN_ID"
+            echo ""
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > pr-body.md
+          gh pr create --base "$BASE" --head "$BRANCH" --title "$TITLE" --body-file pr-body.md

@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import { buzz, newClientId, submitCapture } from "./api";
 import { useToast } from "./Toast";
 
+/** Half-typed text survives the app being closed or killed. */
+const DRAFT_KEY = "memento.draft";
+
 type Other = { id: string; name: string };
 
 type SpeechRec = {
@@ -34,12 +37,30 @@ export function QuickAdd({ others }: { others: Other[] }) {
   useEffect(() => {
     const openIt = () => setOpen(true);
     window.addEventListener("memento:quickadd", openIt);
-    if (new URLSearchParams(location.search).get("add") === "1") setOpen(true);
+    if (new URLSearchParams(location.search).get("add") === "1") {
+      setOpen(true);
+      history.replaceState(null, "", location.pathname);
+    }
+    try {
+      setText((t) => t || (localStorage.getItem(DRAFT_KEY) ?? ""));
+    } catch {}
     return () => window.removeEventListener("memento:quickadd", openIt);
   }, []);
   useEffect(() => {
     if (open) setTimeout(() => inputRef.current?.focus(), 50);
   }, [open]);
+
+  const draftLoaded = useRef(false);
+  useEffect(() => {
+    if (!draftLoaded.current) {
+      draftLoaded.current = true; // first run: the saved draft is being put back
+      return;
+    }
+    try {
+      if (text) localStorage.setItem(DRAFT_KEY, text);
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {}
+  }, [text]);
 
   const speechSupported =
     typeof window !== "undefined" && !!((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition);
@@ -74,8 +95,12 @@ export function QuickAdd({ others }: { others: Other[] }) {
   async function save() {
     const t = text.trim();
     if (!t) return;
-    recRef.current?.stop();
-    const result = await submitCapture({
+    if (recRef.current) {
+      recRef.current.onresult = () => {}; // late words must not refill the box
+      recRef.current.stop();
+    }
+    // Queued on the phone first, so the box can close right away; sending happens behind it.
+    const sending = submitCapture({
       clientId: newClientId(),
       text: t,
       source: usedVoice ? "voice" : "phone",
@@ -84,13 +109,16 @@ export function QuickAdd({ others }: { others: Other[] }) {
       capturedAt: new Date().toISOString(),
     });
     buzz(40);
-    toast(result === "sent" ? (forId && other ? `Sent to ${other.name}` : "Got it") : "Saved offline, will sync");
+    toast(forId && other ? `Sent to ${other.name}` : "Got it");
     setText("");
     setForId(null);
     setShared(false);
     setUsedVoice(false);
     setOpen(false);
+    if ((await sending) === "queued") toast("Saved on this phone, will sync");
     router.refresh();
+    // The tidy-up (title, times, place) lands a few seconds later.
+    setTimeout(() => router.refresh(), 5000);
   }
 
   return (

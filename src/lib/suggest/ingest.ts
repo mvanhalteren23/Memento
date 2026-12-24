@@ -7,6 +7,8 @@ import { prisma } from "../db";
 import { EventLite, normalizePrep, prepCandidates } from "./calendar";
 import { EmailIn, normalizeEmailSuggestions, senderName } from "./email";
 import { decideClose, SentIn, TaskForClose } from "./close";
+import { normalizeAsks, SentAsk, skipAsk } from "./asks";
+import { fromMatchesPerson } from "../waiting";
 
 export const MAX_EMAILS_PER_CALL = 10;
 export const MAX_EVENTS_PER_CALL = 500;
@@ -32,6 +34,7 @@ export async function ingestEmails(user: User, emails: EmailIn[], extract: Email
       done.push(email.id);
       continue;
     }
+    created += await suggestWaitingReplies(user, email);
     if (aiCalls >= MAX_EMAILS_PER_CALL) break;
     aiCalls++;
     try {
@@ -85,6 +88,44 @@ export async function ingestEmails(user: User, emails: EmailIn[], extract: Email
   }
   await prisma.user.update({ where: { id: user.id }, data: { emailSyncedAt: now } });
   return { paused: false, done, created };
+}
+
+/**
+ * "Dave replied — close?": an incoming email in the thread of an open waiting-on item, from that
+ * person. Only ever a pending close_item suggestion (never closes anything). No AI involved.
+ */
+export async function suggestWaitingReplies(user: User, email: EmailIn): Promise<number> {
+  if (!email.threadId) return 0;
+  const waiting = await prisma.item.findMany({
+    where: { ownerId: user.id, kind: "waiting", status: { in: ["inbox", "today"] }, sourceThreadId: email.threadId },
+    select: { id: true, title: true, person: true, personEmail: true },
+  });
+  let n = 0;
+  for (const w of waiting) {
+    if (!fromMatchesPerson(email.from, w.person, w.personEmail)) continue;
+    const r = await prisma.suggestion.createMany({
+      data: [
+        {
+          userId: user.id,
+          source: "email",
+          type: "close_item",
+          kind: "waiting",
+          sourceRef: `replied:${w.id}:${email.id}`,
+          threadId: email.threadId,
+          itemId: w.id,
+          title: w.title,
+          person: w.person,
+          reason: `${w.person ?? senderName(email.from) ?? "They"} replied — close?`,
+          sender: senderName(email.from),
+          subject: email.subject.slice(0, 300),
+          link: safeLink(email.link),
+        },
+      ],
+      skipDuplicates: true, // also covers "one pending close per item"
+    });
+    n += r.count;
+  }
+  return n;
 }
 
 export type CalendarEventIn = {
@@ -202,7 +243,8 @@ export async function openEmailThreads(user: User) {
   if (!user.emailSyncEnabled) return { paused: true, since: null as string | null, threadIds: [] as string[], watchThreadIds: [] as string[] };
   const [items, pending] = await Promise.all([
     prisma.item.findMany({
-      where: { ownerId: user.id, status: { in: ["inbox", "today"] }, sourceThreadId: { not: null } },
+      // Waiting-on threads close on THEIR reply (incoming mail), not on Matt's own replies.
+      where: { ownerId: user.id, status: { in: ["inbox", "today"] }, sourceThreadId: { not: null }, kind: { not: "waiting" } },
       select: { sourceThreadId: true, createdAt: true },
       orderBy: { createdAt: "asc" },
       take: 400,
@@ -235,7 +277,7 @@ export async function ingestSent(user: User, messages: SentIn[], judge: CloseJud
       continue;
     }
     const items = await prisma.item.findMany({
-      where: { ownerId: user.id, sourceThreadId: sent.threadId, status: { in: ["inbox", "today"] } },
+      where: { ownerId: user.id, sourceThreadId: sent.threadId, status: { in: ["inbox", "today"] }, kind: { not: "waiting" } },
       select: { id: true, title: true, body: true, person: true },
     });
     let failed = false;
@@ -283,6 +325,68 @@ export async function ingestSent(user: User, messages: SentIn[], judge: CloseJud
     }
     await prisma.ingestedRef.upsert({ where: refKey, update: { done: true }, create: { userId: user.id, source: "email", ref: `sent:${sent.id}`, done: true, attempts: 1 } });
     done.push(sent.id);
+  }
+  await prisma.user.update({ where: { id: user.id }, data: { emailSyncedAt: now } });
+  return { paused: false, done, created };
+}
+
+
+/* ------------ "Waiting on Dave: quote" from Matt's sent mail ------------ */
+
+export const MAX_ASKS_PER_CALL = 10;
+export type AskJudge = (sent: SentAsk, now: Date) => Promise<unknown>;
+
+/**
+ * Sent mail -> pending "Waiting on …" suggestions (Matt approves, as with email to-dos).
+ * Idempotent per sent message ("ask:<id>"); never creates items by itself.
+ */
+export async function ingestAsks(user: User, messages: SentAsk[], judge: AskJudge, now = new Date()) {
+  if (!user.emailSyncEnabled) return { paused: true, done: messages.map((m) => m.id), created: 0 };
+  const done: string[] = [];
+  let created = 0;
+  for (const sent of messages.slice(0, MAX_ASKS_PER_CALL)) {
+    const key = { userId_source_ref: { userId: user.id, source: "email" as const, ref: `ask:${sent.id}` } };
+    if ((await prisma.ingestedRef.findUnique({ where: key }))?.done) {
+      done.push(sent.id);
+      continue;
+    }
+    try {
+      const drafts = skipAsk(sent, user.email) ? [] : normalizeAsks(await judge(sent, now), sent);
+      await prisma.$transaction(async (tx) => {
+        for (const d of drafts) {
+          const r = await tx.suggestion.createMany({
+            data: [
+              {
+                userId: user.id,
+                source: "email",
+                type: "new_item",
+                kind: "waiting",
+                sourceRef: d.sourceRef,
+                threadId: sent.threadId,
+                title: d.title,
+                person: d.person,
+                personEmail: d.personEmail,
+                since: d.since,
+                reason: d.reason,
+                subject: (sent.subject ?? "").slice(0, 300),
+                link: safeLink(`https://mail.google.com/mail/u/0/#all/${encodeURIComponent(sent.threadId)}`),
+              },
+            ],
+            skipDuplicates: true,
+          });
+          created += r.count;
+        }
+        await tx.ingestedRef.upsert({ where: key, update: { done: true, attempts: { increment: 1 } }, create: { userId: user.id, source: "email", ref: `ask:${sent.id}`, done: true, attempts: 1 } });
+      });
+      done.push(sent.id);
+    } catch (e) {
+      console.error("ask judge failed", e instanceof Error ? e.message : "unknown");
+      const r = await prisma.ingestedRef.upsert({ where: key, update: { attempts: { increment: 1 } }, create: { userId: user.id, source: "email", ref: `ask:${sent.id}`, attempts: 1 } });
+      if (r.attempts >= MAX_EMAIL_ATTEMPTS) {
+        await prisma.ingestedRef.update({ where: key, data: { done: true } });
+        done.push(sent.id);
+      }
+    }
   }
   await prisma.user.update({ where: { id: user.id }, data: { emailSyncedAt: now } });
   return { paused: false, done, created };

@@ -12,10 +12,11 @@ const LINKS = [
 
 export function Nav() {
   const path = usePathname();
+  const on = (href: string) => (href === "/" ? path === "/" || path === "/review" : path === href || path.startsWith(`${href}/`));
   return (
     <nav className="nav" aria-label="Main">
       {LINKS.map((l) => (
-        <Link key={l.href} href={l.href} className={path === l.href ? "on" : ""} aria-current={path === l.href ? "page" : undefined}>
+        <Link key={l.href} href={l.href} className={on(l.href) ? "on" : ""} aria-current={on(l.href) ? "page" : undefined}>
           {l.label}
         </Link>
       ))}

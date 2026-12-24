@@ -24,6 +24,36 @@ enum Kind {
   followup
   idea
   note
+  /// Waiting on someone else (person = who, title = what). Never on Today; surfaced once in the morning review when overdue.
+  waiting
+}
+
+/// Shopping aisles for the shared Home list's shopping view.
+enum Aisle {
+  produce
+  dairy_eggs
+  meat_fish
+  bakery
+  pantry
+  frozen
+  drinks
+  household
+  personal_care
+  other
+}
+
+/// Place reminders: fire on arriving at, or leaving, a saved place.
+enum PlaceTrigger {
+  arrive
+  leave
+}
+
+/// A Build Queue push to Claude Code (GitHub Actions).
+enum BuildStatus {
+  queued
+  running
+  pr_ready
+  failed
 }
 
 enum Area {
@@ -76,13 +106,13 @@ enum SortState {
 }
 
 model User {
-  id                String   @id @default(cuid())
-  email             String   @unique
-  name              String
-  role              Role
-  todayDraftEnabled Boolean  @default(true)
-  todayDraftSize    Int      @default(5)
-  remindersEnabled  Boolean  @default(true)
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String
+  role                Role
+  todayDraftEnabled   Boolean   @default(true)
+  todayDraftSize      Int       @default(5)
+  remindersEnabled    Boolean   @default(true)
   /// Google sync (owner only; fed by the Apps Script).
   emailSyncEnabled    Boolean   @default(true)
   calendarSyncEnabled Boolean   @default(true)
@@ -90,9 +120,13 @@ model User {
   calendarSyncedAt    DateTime?
   outboxSyncedAt      DateTime?
   /// Android message ingest (owner only): sender names that count as Naomi. Empty = the partner's name.
-  partnerContactNames String[] @default([])
+  partnerContactNames String[]  @default([])
   messagesSyncedAt    DateTime?
-  createdAt         DateTime @default(now())
+  createdAt           DateTime  @default(now())
+
+  places       Place[]
+  buildPrompts BuildPrompt[]
+  buildRuns    BuildRun[]
 
   captures Capture[]
   owned    Item[]             @relation("owner")
@@ -130,62 +164,98 @@ model Capture {
   @@index([sortState])
 }
 
+enum Repeat {
+  daily
+  weekdays
+  weekly
+  biweekly
+  monthly
+  yearly
+}
+
 model Item {
-  id             String     @id @default(cuid())
-  ownerId        String
-  owner          User       @relation("owner", fields: [ownerId], references: [id])
-  assigneeId     String?
-  assignee       User?      @relation("assignee", fields: [assigneeId], references: [id])
-  visibility     Visibility @default(private)
-  title          String
-  body           String?
-  kind           Kind       @default(todo)
-  area           Area?
-  projectId      String?
-  project        Project?   @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  person         String?
-  status         Status     @default(inbox)
+  id              String        @id @default(cuid())
+  ownerId         String
+  owner           User          @relation("owner", fields: [ownerId], references: [id])
+  assigneeId      String?
+  assignee        User?         @relation("assignee", fields: [assigneeId], references: [id])
+  visibility      Visibility    @default(private)
+  title           String
+  body            String?
+  kind            Kind          @default(todo)
+  area            Area?
+  projectId       String?
+  project         Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  person          String?
+  status          Status        @default(inbox)
   /// Vancouver calendar day this item is on Today for.
-  todayDate      DateTime?  @db.Date
-  focusOrder     Int?
-  todayReason    String?
+  todayDate       DateTime?     @db.Date
+  focusOrder      Int?
+  todayReason     String?
   /// A day with no time (stored as the start of that Vancouver day, UTC).
-  dueAt          DateTime?
+  dueAt           DateTime?
   /// An exact time (UTC).
-  remindAt       DateTime?
-  reminderJobId  String?
-  reminderSentAt DateTime?
-  sortConfidence Float?
-  needsCheck     Boolean    @default(true)
-  captureId      String
-  capture        Capture    @relation(fields: [captureId], references: [id])
-  lastSurfacedAt DateTime?
+  remindAt        DateTime?
+  reminderJobId   String?
+  reminderSentAt  DateTime?
+  sortConfidence  Float?
+  needsCheck      Boolean       @default(true)
+  captureId       String
+  capture         Capture       @relation(fields: [captureId], references: [id])
+  lastSurfacedAt  DateTime?
   /// For items accepted from an email suggestion: the Gmail thread and message they came from.
   sourceThreadId  String?
   sourceMessageId String?
   /// "from Naomi": the person whose text message became this item.
   fromName        String?
-  createdAt      DateTime   @default(now())
-  updatedAt      DateTime   @updatedAt
-  doneAt         DateTime?
-  doneById       String?
-  doneBy         User?      @relation("doneBy", fields: [doneById], references: [id])
+  /// Shopping (shared Home list): aisle, optional store ("Costco"), quantity ("milk ×2"), and when a ticked row was cleared.
+  shopping        Boolean       @default(false)
+  aisle           Aisle?
+  store           String?
+  qty             Int           @default(1)
+  clearedAt       DateTime?
+  /// Waiting-on items (kind = waiting): who (person), their email if known, since when, and when to nudge in the morning review.
+  personEmail     String?
+  waitingSince    DateTime?
+  nudgeAfter      DateTime?
+  nudgedAt        DateTime?
+  /// Place reminders: a saved place and when to fire. placeName is the spoken name (kept when no saved place matched: "Set this place?").
+  placeId         String?
+  place           Place?        @relation(fields: [placeId], references: [id], onDelete: SetNull)
+  placeTrigger    PlaceTrigger?
+  placeName       String?
+  /// Repeating to-dos: how often, the day of the month to aim for, and (once done) the occurrence that was created next.
+  repeat          Repeat?
+  repeatDay       Int?
+  repeatNextId    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  doneAt          DateTime?
+  doneById        String?
+  doneBy          User?         @relation("doneBy", fields: [doneById], references: [id])
 
   @@index([ownerId, status])
   @@index([assigneeId, status])
   @@index([visibility, status])
   @@index([remindAt])
   @@index([ownerId, sourceThreadId])
+  @@index([placeId])
+  @@index([kind, status])
+  @@index([status, doneAt])
 }
 
 model Project {
-  id         String  @id @default(cuid())
-  ownerId    String
-  owner      User    @relation(fields: [ownerId], references: [id])
-  name       String
-  area       Area
-  githubRepo String?
-  items      Item[]
+  id           String        @id @default(cuid())
+  ownerId      String
+  owner        User          @relation(fields: [ownerId], references: [id])
+  name         String
+  area         Area
+  /// Build Queue: "owner/name" on GitHub and the branch to build from (null = the repo's default branch).
+  githubRepo   String?
+  githubBranch String?
+  items        Item[]
+  buildPrompts BuildPrompt[]
+  buildRuns    BuildRun[]
 
   @@unique([ownerId, name])
 }
@@ -217,31 +287,34 @@ model DraftRun {
 /// A task proposed from email or calendar. Waits for Matt to accept, edit or dismiss.
 /// sourceRef is unique per user+source, so a dismissed suggestion never comes back.
 model Suggestion {
-  id        String           @id @default(cuid())
-  userId    String
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  source    SuggestionSource
+  id          String           @id @default(cuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source      SuggestionSource
   /// new_item: propose a to-do. close_item: propose marking itemId done (Matt replied in the thread).
-  type      SuggestionType   @default(new_item)
+  type        SuggestionType   @default(new_item)
   /// Gmail message id or calendar event id, plus "#n" when one email yields several suggestions.
   /// For close_item: "close:<itemId>:<sent message id>".
-  sourceRef String
-  threadId  String?
-  title     String
-  body      String?
-  kind      Kind             @default(todo)
-  person    String?
-  dueAt     DateTime?
-  remindAt  DateTime?
-  link      String?
-  sender    String?
-  subject   String?
-  reason    String
-  status    SuggestionStatus @default(pending)
+  sourceRef   String
+  threadId    String?
+  title       String
+  body        String?
+  kind        Kind             @default(todo)
+  person      String?
+  dueAt       DateTime?
+  remindAt    DateTime?
+  link        String?
+  sender      String?
+  subject     String?
+  reason      String
+  status      SuggestionStatus @default(pending)
   /// new_item: the item created on accept. close_item: the item it proposes to close.
-  itemId    String?
-  createdAt DateTime         @default(now())
-  decidedAt DateTime?
+  itemId      String?
+  /// Waiting-on suggestions from Matt's sent mail: the recipient's address and when the ask was sent.
+  personEmail String?
+  since       DateTime?
+  createdAt   DateTime         @default(now())
+  decidedAt   DateTime?
 
   @@unique([userId, source, sourceRef])
   @@index([userId, status])
@@ -298,4 +371,68 @@ model CalendarEvent {
 
   @@unique([userId, calendarId, eventId])
   @@index([userId, start])
+}
+
+/// A saved place for place reminders (per user). Only the place itself is stored, never a location history.
+model Place {
+  id              String    @id @default(cuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  aliases         String[]  @default([])
+  lat             Float
+  lng             Float
+  radiusM         Int       @default(150)
+  /// The last time the phone reported a place reminder firing here (only sent when there were reminders).
+  lastTriggeredAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  items           Item[]
+
+  @@unique([userId, name])
+}
+
+/// Build Queue: one clean prompt for Claude Code, in a project's queue (owner only).
+model BuildPrompt {
+  id        String    @id @default(cuid())
+  ownerId   String
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  projectId String
+  project   Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  position  Int
+  title     String
+  body      String
+  /// Other prompts (ids) this one needs done first.
+  dependsOn String[]  @default([])
+  /// The last push that included it (null = not pushed yet).
+  runId     String?
+  run       BuildRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([projectId, position])
+}
+
+/// One push from the Build Queue = one workflow run = one pull request.
+model BuildRun {
+  id           String        @id @default(cuid())
+  ownerId      String
+  owner        User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  projectId    String
+  project      Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  repo         String
+  branch       String
+  /// Snapshot of what was sent: [{ title, body }] in order.
+  prompts      Json
+  status       BuildStatus   @default(queued)
+  ghRunId      String?
+  runUrl       String?
+  prUrl        String?
+  error        String?
+  dispatchedAt DateTime      @default(now())
+  checkedAt    DateTime?
+  updatedAt    DateTime      @updatedAt
+  buildPrompts BuildPrompt[]
+
+  @@index([projectId, dispatchedAt])
 }

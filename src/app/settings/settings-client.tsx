@@ -3,7 +3,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, pendingCount } from "@/components/api";
 import { useToast } from "@/components/Toast";
-import type { ProjectRef } from "@/components/types";
+import type { PlaceUI, ProjectRef } from "@/components/types";
+import { currentPosition } from "@/components/geo";
+import Link from "next/link";
 
 type S = { name: string; email: string; todayDraftEnabled: boolean; todayDraftSize: number; remindersEnabled: boolean };
 
@@ -33,7 +35,21 @@ type A = {
   messagesSyncedAt: string | null;
 };
 
-export function SettingsClient({ user, projects, google, android }: { user: S; projects: ProjectRef[]; google?: G | null; android?: A }) {
+export function SettingsClient({
+  user,
+  projects,
+  google,
+  android,
+  places = [],
+  isOwner = false,
+}: {
+  user: S;
+  projects: ProjectRef[];
+  google?: G | null;
+  android?: A;
+  places?: PlaceUI[];
+  isOwner?: boolean;
+}) {
   const [s, setS] = useState(user);
   const [g, setG] = useState(google ?? null);
   async function saveG(p: Partial<G>) {
@@ -143,6 +159,10 @@ export function SettingsClient({ user, projects, google, android }: { user: S; p
         </>
       )}
 
+      {android?.partnerNames && <PartnerNames a={android} />}
+
+      <PlacesSection initial={places} />
+
       {android && <AndroidSection a={android} />}
 
       <h2>Projects</h2>
@@ -161,6 +181,13 @@ export function SettingsClient({ user, projects, google, android }: { user: S; p
         </select>
         <button className="btn">Add</button>
       </form>
+      {isOwner && (
+        <p style={{ marginTop: 12 }}>
+          <Link className="btn" href="/build">
+            Build Queue (Claude Code) →
+          </Link>
+        </p>
+      )}
 
       {pending > 0 && <p className="banner">{pending} capture(s) waiting to sync. They’ll send when you’re online.</p>}
     </>
@@ -170,7 +197,6 @@ export function SettingsClient({ user, projects, google, android }: { user: S; p
 /** Linked Android phones (each has its own revocable token) and, for the owner, who counts as Naomi in texts. */
 function AndroidSection({ a }: { a: A }) {
   const [devices, setDevices] = useState(a.devices);
-  const [names, setNames] = useState((a.partnerNames ?? []).join(", "));
   const [busy, setBusy] = useState(false);
   // If Chrome doesn't hand the link to the app by itself, a second tap does (fresh user gesture).
   const [pendingLink, setPendingLink] = useState<string | null>(null);
@@ -198,12 +224,6 @@ function AndroidSection({ a }: { a: A }) {
     setDevices((list) => list.map((x) => (x.id === d.id ? { ...x, revokedAt: new Date().toISOString() } : x)));
     router.refresh();
   }
-  async function saveNames(e: React.FormEvent) {
-    e.preventDefault();
-    const list = names.split(",").map((n) => n.trim()).filter(Boolean).slice(0, 10);
-    await api("/api/settings", { method: "PATCH", json: { partnerContactNames: list } });
-    toast("Saved");
-  }
 
   return (
     <>
@@ -218,6 +238,13 @@ function AndroidSection({ a }: { a: A }) {
         </button>
       )}
       <p className="muted small">Do this on the phone, with the Memento Android app installed. Each tap makes a new connection; disconnect old ones below.</p>
+      {a.partnerNames && (
+        <p className="muted small">
+          Texts last reached Memento: <strong>{ago(a.messagesSyncedAt)}</strong>
+          {a.messagesSyncedAt ? ` (${new Date(a.messagesSyncedAt).toLocaleString("en-CA", { timeZone: "America/Vancouver" })})` : ""}. The phone&apos;s own status
+          (notification access, last message noticed, uploads) is in the app: long-press the Memento icon → Phone settings.
+        </p>
+      )}
       {devices.length > 0 && (
         <div className="list" style={{ marginTop: 10 }}>
           {devices.map((d) => (
@@ -238,19 +265,103 @@ function AndroidSection({ a }: { a: A }) {
           ))}
         </div>
       )}
-      {a.partnerNames && (
-        <>
-          <h2>Texts from {a.partnerDefault ?? "your partner"}</h2>
-          <p className="muted small">
-            Messages from these contact names go straight into your Inbox. Everyone else&apos;s become suggestions. Separate names with commas; leave empty to use
-            &ldquo;{a.partnerDefault ?? "her name"}&rdquo;. Texts checked {ago(a.messagesSyncedAt)}.
-          </p>
-          <form className="search" onSubmit={saveNames}>
-            <input className="input" value={names} onChange={(e) => setNames(e.target.value)} placeholder={a.partnerDefault ?? "Naomi"} />
-            <button className="btn">Save</button>
-          </form>
-        </>
-      )}
     </>
+  );
+}
+
+/** Who counts as Naomi in Matt's texts. Their messages go straight to his Inbox. Owner only. */
+function PartnerNames({ a }: { a: A }) {
+  const [names, setNames] = useState((a.partnerNames ?? []).join(", "));
+  const toast = useToast();
+  async function saveNames(e: React.FormEvent) {
+    e.preventDefault();
+    const list = names.split(",").map((n) => n.trim()).filter(Boolean).slice(0, 10);
+    await api("/api/settings", { method: "PATCH", json: { partnerContactNames: list } });
+    toast("Saved");
+  }
+  return (
+    <section id="texts" aria-label="Texts that go straight to your Inbox">
+      <h2>Texts from {a.partnerDefault ?? "your partner"}</h2>
+      <p className="muted small">
+        Messages from these contact names (as they appear in Google Messages / WhatsApp on your phone) go straight into your Inbox, groceries onto the shopping list. Everyone
+        else&apos;s become suggestions. Separate names with commas; empty means &ldquo;{a.partnerDefault ?? "her name"}&rdquo;. She doesn&apos;t need the app.
+      </p>
+      <form className="search" onSubmit={saveNames}>
+        <input className="input" value={names} onChange={(e) => setNames(e.target.value)} placeholder={a.partnerDefault ?? "Naomi"} aria-label="Contact names" />
+        <button className="btn">Save</button>
+      </form>
+    </section>
+  );
+}
+
+/** Saved places for place reminders. "Save current location as…" uses this device's location once. */
+function PlacesSection({ initial }: { initial: PlaceUI[] }) {
+  const [places, setPlaces] = useState(initial);
+  const [name, setName] = useState(initial.length ? "" : "Home");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  async function saveHere(e: React.FormEvent) {
+    e.preventDefault();
+    const n = name.trim();
+    if (!n) return;
+    setBusy(true);
+    try {
+      const pos = await currentPosition();
+      const r = await api<{ place: PlaceUI }>("/api/places", { method: "POST", json: { name: n, lat: pos.lat, lng: pos.lng } });
+      setPlaces((l) => [...l.filter((p) => p.id !== r.place.id), r.place].sort((x, y) => x.name.localeCompare(y.name)));
+      setName("");
+      toast(`Saved ${r.place.name}`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't save");
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function remove(p: PlaceUI) {
+    if (!confirm(`Forget "${p.name}"? Reminders tied to it stay, without the place.`)) return;
+    await api(`/api/places/${p.id}`, { method: "DELETE" });
+    setPlaces((l) => l.filter((x) => x.id !== p.id));
+  }
+  async function aliases(p: PlaceUI) {
+    const v = prompt(`Other names for ${p.name} (comma-separated), e.g. "the house"`, p.aliases.join(", "));
+    if (v === null) return;
+    const list = v.split(",").map((x) => x.trim()).filter(Boolean);
+    await api(`/api/places/${p.id}`, { method: "PATCH", json: { aliases: list } });
+    setPlaces((l) => l.map((x) => (x.id === p.id ? { ...x, aliases: list } : x)));
+  }
+  return (
+    <section aria-label="Places">
+      <h2>Places</h2>
+      <p className="muted small">
+        Say &ldquo;when I get home&rdquo; or &ldquo;at Costco&rdquo; and the Android app reminds you when you arrive. Only the places themselves are saved, never where you go.
+      </p>
+      {places.length > 0 && (
+        <div className="list" style={{ marginBottom: 10 }}>
+          {places.map((p) => (
+            <div key={p.id} className="row">
+              <div className="grow">
+                <div className="t">📍 {p.name}</div>
+                <div className="meta">
+                  {p.aliases.length > 0 && <span>also: {p.aliases.join(", ")}</span>}
+                  <span>{p.radiusM} m</span>
+                </div>
+              </div>
+              <button className="chip" onClick={() => aliases(p)}>
+                Names
+              </button>
+              <button className="chip" onClick={() => remove(p)} aria-label={`Forget ${p.name}`}>
+                Forget
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <form className="search" onSubmit={saveHere}>
+        <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name this place (e.g. Costco)" aria-label="Place name" />
+        <button className="btn primary" disabled={busy || !name.trim()}>
+          {busy ? "Locating…" : "Save where I am"}
+        </button>
+      </form>
+    </section>
   );
 }

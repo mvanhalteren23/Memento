@@ -2,6 +2,7 @@ import { signOut } from "@/auth";
 import { listDevices } from "@/lib/devices";
 import { pageData } from "@/lib/page-data";
 import { namesForPartner } from "@/lib/suggest/messages-ingest";
+import { listPlaces } from "@/lib/places-db";
 import { requireUser } from "@/lib/session";
 import { SettingsClient } from "./settings-client";
 
@@ -9,10 +10,11 @@ export const dynamic = "force-dynamic";
 
 export default async function SettingsPage() {
   const user = await requireUser();
-  const [{ projects }, devices, partner] = await Promise.all([
+  const [{ projects }, devices, partner, places] = await Promise.all([
     pageData(user.id),
     listDevices(user.id),
     user.role === "owner" ? namesForPartner(user) : Promise.resolve(null),
+    listPlaces(user.id),
   ]);
   return (
     <main>
@@ -31,6 +33,8 @@ export default async function SettingsPage() {
             : null
         }
         projects={projects}
+        places={places}
+        isOwner={user.role === "owner"}
         android={{
           devices: devices.map((d) => ({
             id: d.id,

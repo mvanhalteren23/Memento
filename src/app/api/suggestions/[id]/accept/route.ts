@@ -6,7 +6,7 @@ import { acceptSuggestion } from "@/lib/suggest/decide";
 const Edits = z
   .object({
     title: z.string().min(1).max(200),
-    kind: z.enum(["todo", "followup"]),
+    kind: z.enum(["todo", "followup", "waiting"]),
     person: z.string().max(100).nullable(),
     dueAt: z.string().datetime().nullable(),
     remindAt: z.string().datetime().nullable(),
